@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#09090D" />
+  <title>Campus Rider — Bingham University, Karu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <!-- Leaflet 1.9.4 CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-root">
+    <!-- Toast / Snackbar Host -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Modal / Drawer Root -->
+    <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+
+    <!-- ======================= WELCOME VIEW ======================= -->
+    <section id="view-welcome" class="view welcome-view active" aria-label="Welcome to Campus Rider">
+      <!-- Glowing Animated Purple Route Lines Background -->
+      <svg class="welcome-routes" viewBox="0 0 1200 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="routeGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#7C3AED" stop-opacity="0" />
+            <stop offset="45%" stop-color="#A855F7" stop-opacity="0.95" />
+            <stop offset="100%" stop-color="#DDD6FE" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="routeGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#DDD6FE" stop-opacity="0" />
+            <stop offset="50%" stop-color="#7C3AED" stop-opacity="0.85" />
+            <stop offset="100%" stop-color="#A855F7" stop-opacity="0" />
+          </linearGradient>
+          <filter id="purpleGlow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+        <!-- Static subtle map grid arcs -->
+        <path class="route-base" d="M -60 720 C 180 610, 260 400, 490 420 S 830 220, 1260 170" />
+        <path class="route-base" d="M -40 240 C 200 320, 410 180, 620 340 S 940 590, 1260 520" />
+        <path class="route-base" d="M 180 -40 C 260 220, 160 500, 420 650 S 860 760, 1140 960" />
+        <path class="route-base" d="M 960 -40 C 860 180, 1020 420, 740 580 S 430 820, 240 960" />
+
+        <!-- Animated glowing pulses -->
+        <path class="route-glow" stroke="url(#routeGrad1)" filter="url(#purpleGlow)"
+              d="M -60 720 C 180 610, 260 400, 490 420 S 830 220, 1260 170" />
+        <path class="route-glow route-delay-1" stroke="url(#routeGrad2)" filter="url(#purpleGlow)"
+              d="M -40 240 C 200 320, 410 180, 620 340 S 940 590, 1260 520" />
+        <path class="route-glow route-delay-2" stroke="url(#routeGrad1)" filter="url(#purpleGlow)"
+              d="M 180 -40 C 260 220, 160 500, 420 650 S 860 760, 1140 960" />
+        <path class="route-glow route-delay-3" stroke="url(#routeGrad2)" filter="url(#purpleGlow)"
+              d="M 960 -40 C 860 180, 1020 420, 740 580 S 430 820, 240 960" />
+
+        <!-- Glowing campus waypoint nodes -->
+        <circle class="node-pulse" cx="490" cy="420" r="6" />
+        <circle class="node-pulse node-d1" cx="620" cy="340" r="5" />
+        <circle class="node-pulse node-d2" cx="420" cy="650" r="5.5" />
+        <circle class="node-pulse node-d3" cx="740" cy="580" r="6" />
+        <circle class="node-pulse node-d1" cx="890" cy="245" r="4.5" />
+        <circle class="node-pulse node-d2" cx="255" cy="500" r="4.5" />
+      </svg>
+
+      <div class="welcome-top-bar">
+        <div class="welcome-badge">
+          <span class="badge-dot"></span>
+          <span>Bingham University • Karu</span>
+        </div>
+        <button class="icon-btn theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle dark and light mode" title="Toggle theme">
+          <span class="theme-icon"></span>
+        </button>
+      </div>
+
+      <div class="welcome-content">
+        <div class="emblem-stage">
+          <div class="emblem-ring ring-outer"></div>
+          <div class="emblem-ring ring-inner"></div>
+          <div class="emblem-float" aria-hidden="true">
+            <svg width="58" height="58" viewBox="0 0 64 64" fill="none">
+              <path d="M32 6C20.954 6 12 14.954 12 26c0 14.2 17.1 29.9 18.8 31.4a1.8 1.8 0 0 0 2.4 0C34.9 55.9 52 40.2 52 26 52 14.954 43.046 6 32 6Z" fill="url(#emblemGrad)" />
+              <circle cx="32" cy="25" r="11" fill="#09090D" />
+              <path d="M26 27.5h12l-2-5.5h-8l-2 5.5Z" fill="#FFFFFF" />
+              <circle cx="27.5" cy="29" r="2.2" fill="#A855F7" />
+              <circle cx="36.5" cy="29" r="2.2" fill="#A855F7" />
+              <path d="M24 22h16" stroke="#DDD6FE" stroke-width="1.8" stroke-linecap="round" />
+              <defs>
+                <linearGradient id="emblemGrad" x1="12" y1="6" x2="52" y2="58">
+                  <stop offset="0%" stop-color="#A855F7" />
+                  <stop offset="100%" stop-color="#4C1D95" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+        </div>
+
+        <h1 class="welcome-title">Campus <span>Rider</span></h1>
+        <p class="welcome-subtitle">Fast, verified campus mobility for Bingham University, Karu, Nasarawa State.</p>
+
+        <!-- Auto-cycling highlights -->
+        <div class="highlights-carousel" aria-live="polite">
+          <div class="highlight-card active" data-slide="0">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/><path d="M9 17.5h6M4 14l2-5h8l3 4 3 1M10 9V6h4"/></svg>
+            </div>
+            <div>
+              <h3>Keke &amp; Bike Pickups</h3>
+              <p>Instant rides between Hostels, Chapel, ICT Centre, Faculties &amp; Main Gate.</p>
+            </div>
+          </div>
+          <div class="highlight-card" data-slide="1">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+            </div>
+            <div>
+              <h3>Send Parcels</h3>
+              <p>Door-to-hostel drops with recipient phone verification &amp; live tracking.</p>
+            </div>
+          </div>
+          <div class="highlight-card" data-slide="2">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+            </div>
+            <div>
+              <h3>Live Campus Map</h3>
+              <p>Real OpenStreetMap + OSRM routing with verified Bingham Plus Codes.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="highlight-dots" role="tablist" aria-label="Feature highlights">
+          <button class="dot active" data-dot="0" aria-label="Keke and Bike Pickups"></button>
+          <button class="dot" data-dot="1" aria-label="Send Parcels"></button>
+          <button class="dot" data-dot="2" aria-label="Live Campus Map"></button>
+        </div>
+
+        <div class="welcome-actions">
+          <button id="btn-get-started" class="btn btn-primary btn-lg btn-block">
+            <span>Get Started</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+          </button>
+          <button id="btn-sign-in" class="btn btn-secondary btn-lg btn-block">Sign In</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= AUTH VIEW ======================= -->
+    <section id="view-auth" class="view auth-view" aria-label="Authentication">
+      <div class="auth-header">
+        <button class="icon-btn" id="btn-auth-back" aria-label="Back to welcome">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        </button>
+        <div class="brand-inline">
+          <span class="brand-mark"></span>
+          <span>Campus Rider</span>
+        </div>
+        <button class="icon-btn theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle dark and light mode">
+          <span class="theme-icon"></span>
+        </button>
+      </div>
+
+      <div class="auth-shell">
+        <div class="auth-card">
+          <div class="auth-intro">
+            <h2 id="auth-heading">Welcome back</h2>
+            <p id="auth-subheading">Sign in with your phone number to ride or drive across campus.</p>
+          </div>
+
+          <!-- ONLY Rider and Driver tabs — NO Admin login button -->
+          <div class="role-tabs" role="tablist" aria-label="Select account type">
+            <button class="role-tab active" data-auth-role="RIDER" role="tab" aria-selected="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+              <span>Rider</span>
+            </button>
+            <button class="role-tab" data-auth-role="DRIVER" role="tab" aria-selected="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/><path d="M9 17.5h6M4 14l2-5h8l3 4 3 1"/></svg>
+              <span>Driver</span>
+            </button>
+          </div>
+
+          <div class="auth-mode-switch">
+            <button class="mode-pill active" data-auth-mode="login">Sign In</button>
+            <button class="mode-pill" data-auth-mode="signup">Create Account</button>
+          </div>
+
+          <form id="auth-form" class="form-stack" novalidate>
+            <div class="signup-only hidden">
+              <div class="field">
+                <label for="auth-fullname">Full Name</label>
+                <input id="auth-fullname" type="text" placeholder="e.g. Chidinma Okafor" autocomplete="name" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="auth-phone">Phone Number <span class="req">*</span></label>
+              <div class="input-prefix">
+                <span>+234</span>
+                <input id="auth-phone" type="tel" placeholder="0803 123 4567" autocomplete="tel" required />
+              </div>
+            </div>
+
+            <div class="signup-only hidden">
+              <div class="field">
+                <label for="auth-email">Email <span class="opt">(Optional)</span></label>
+                <input id="auth-email" type="email" placeholder="student@binghamuni.edu.ng" autocomplete="email" />
+              </div>
+
+              <div class="field">
+                <label for="auth-university">University <span class="req">*</span></label>
+                <select id="auth-university"></select>
+              </div>
+
+              <div class="field rider-signup-only">
+                <label for="auth-matric">Matric / Student ID</label>
+                <input id="auth-matric" type="text" placeholder="e.g. BHU/22/04/05/0042" />
+              </div>
+
+              <div class="driver-signup-only hidden">
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="auth-vehicle">Vehicle Type</label>
+                    <select id="auth-vehicle">
+                      <option value="KEKE">Keke Napep</option>
+                      <option value="BIKE">Okada / Bike</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="auth-plate">Plate / Reg No.</label>
+                    <input id="auth-plate" type="text" placeholder="BHU-K-104" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="auth-password">Password <span class="req">*</span></label>
+              <div class="password-wrap">
+                <input id="auth-password" type="password" placeholder="Enter your password" autocomplete="current-password" required />
+                <button type="button" class="pwd-eye" data-toggle-pwd="auth-password" aria-label="Show or hide password">Show</button>
+              </div>
+            </div>
+
+            <div id="auth-error" class="inline-alert hidden" role="alert"></div>
+
+            <button type="submit" id="btn-auth-submit" class="btn btn-primary btn-lg btn-block">Sign In</button>
+          </form>
+
+          <p class="auth-footnote">
+            Campus Rider uses phone-first access. New riders must upload a Student ID card for Admin verification before booking.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= RIDER VIEW ======================= -->
+    <section id="view-rider" class="view workspace-view" aria-label="Rider Mode">
+      <nav class="app-nav" aria-label="Rider navigation">
+        <div class="nav-brand">
+          <span class="brand-mark"></span>
+          <span>Campus Rider</span>
+        </div>
+        <div class="nav-items">
+          <button class="nav-item active" data-rider-tab="ride">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span>Ride</span>
+          </button>
+          <button class="nav-item" data-rider-tab="history">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+            <span>Trips</span>
+          </button>
+          <button class="nav-item" data-rider-tab="account">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+            <span>Account</span>
+          </button>
+        </div>
+        <button class="icon-btn nav-theme theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle theme">
+          <span class="theme-icon"></span>
+        </button>
+      </nav>
+
+      <main class="workspace-main">
+        <!-- Tab 1: Ride / Live Map -->
+        <div id="rider-tab-ride" class="tab-panel active map-workspace">
+          <div class="map-column">
+            <div id="rider-map" class="leaflet-canvas"></div>
+
+            <!-- Floating top search & announcement strip -->
+            <div class="map-overlay-top">
+              <div id="rider-announcement-bar" class="announcement-strip hidden"></div>
+              <div class="search-row">
+                <div class="search-box">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <input id="rider-map-search" type="text" placeholder="Search Chapel, ICT, Hostels, Cafes..." autocomplete="off" />
+                  <button id="btn-clear-search" class="clear-btn hidden" aria-label="Clear search">&times;</button>
+                  <div id="rider-search-results" class="search-dropdown hidden"></div>
+                </div>
+                <button class="icon-btn map-fab theme-toggle-btn mobile-only" data-action="toggle-theme" aria-label="Toggle theme">
+                  <span class="theme-icon"></span>
+                </button>
+              </div>
+              <!-- Popular Campus Locations Bar -->
+              <div id="rider-popular-bar" class="chip-scroll" aria-label="Popular campus locations"></div>
+            </div>
+
+            <!-- Floating Map Controls -->
+            <div class="map-overlay-controls">
+              <div class="layer-switcher" role="group" aria-label="Map layer">
+                <button class="layer-btn active" data-map-layer="street" data-map-target="rider">Street</button>
+                <button class="layer-btn" data-map-layer="satellite" data-map-target="rider">Satellite</button>
+                <button class="layer-btn" data-map-layer="dark" data-map-target="rider">Dark</button>
+              </div>
+              <div class="fab-stack">
+                <button class="icon-btn map-fab" id="btn-rider-fit" aria-label="Fit Bingham campus" title="Fit campus">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                </button>
+                <button class="icon-btn map-fab" id="btn-rider-locate" aria-label="Locate me" title="My GPS location">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Booking / Active Trip / Radar / ID Gate Panel -->
+          <aside class="side-sheet" id="rider-booking-panel">
+            <!-- Dynamically hydrated by app.js -->
+          </aside>
+        </div>
+
+        <!-- Tab 2: Trip History -->
+        <div id="rider-tab-history" class="tab-panel page-panel">
+          <div class="page-header">
+            <div>
+              <h2>Trip History</h2>
+              <p>All your Keke, Bike &amp; Parcel deliveries across Bingham.</p>
+            </div>
+            <div class="filter-pills" id="rider-history-filters">
+              <button class="pill active" data-history-filter="ALL">All</button>
+              <button class="pill" data-history-filter="RIDE">Rides</button>
+              <button class="pill" data-history-filter="PARCEL">Parcels</button>
+            </div>
+          </div>
+          <div id="rider-history-list" class="card-list"></div>
+        </div>
+
+        <!-- Tab 3: Account & Settings -->
+        <div id="rider-tab-account" class="tab-panel page-panel">
+          <div id="rider-account-root"></div>
+        </div>
+      </main>
+    </section>
+
+    <!-- ======================= DRIVER VIEW ======================= -->
+    <section id="view-driver" class="view workspace-view" aria-label="Driver Mode">
+      <nav class="app-nav" aria-label="Driver navigation">
+        <div class="nav-brand">
+          <span class="brand-mark"></span>
+          <span>Driver Mode</span>
+        </div>
+        <div class="nav-items">
+          <button class="nav-item active" data-driver-tab="dispatch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+            <span>Dispatch</span>
+          </button>
+          <button class="nav-item" data-driver-tab="earnings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <span>Earnings</span>
+          </button>
+          <button class="nav-item" data-driver-tab="account">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+            <span>Account</span>
+          </button>
+        </div>
+        <button class="icon-btn nav-theme theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle theme">
+          <span class="theme-icon"></span>
+        </button>
+      </nav>
+
+      <main class="workspace-main">
+        <!-- Tab 1: Full-screen Dispatch Map -->
+        <div id="driver-tab-dispatch" class="tab-panel active map-workspace">
+          <div class="map-column">
+            <div id="driver-map" class="leaflet-canvas"></div>
+            <div class="map-overlay-top">
+              <div id="driver-announcement-bar" class="announcement-strip hidden"></div>
+              <div class="dispatch-status-bar">
+                <button id="btn-driver-online-toggle" class="online-toggle" aria-pressed="false">
+                  <span class="toggle-dot"></span>
+                  <span id="driver-online-label">Go Online</span>
+                </button>
+                <div class="driver-pill-stat" id="driver-quick-earnings">₦0 today</div>
+                <button class="icon-btn map-fab theme-toggle-btn mobile-only" data-action="toggle-theme" aria-label="Toggle theme">
+                  <span class="theme-icon"></span>
+                </button>
+              </div>
+            </div>
+            <div class="map-overlay-controls">
+              <div class="layer-switcher" role="group" aria-label="Map layer">
+                <button class="layer-btn active" data-map-layer="street" data-map-target="driver">Street</button>
+                <button class="layer-btn" data-map-layer="satellite" data-map-target="driver">Satellite</button>
+                <button class="layer-btn" data-map-layer="dark" data-map-target="driver">Dark</button>
+              </div>
+              <div class="fab-stack">
+                <button class="icon-btn map-fab" id="btn-driver-fit" aria-label="Fit campus">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="side-sheet" id="driver-dispatch-panel"></aside>
+        </div>
+
+        <!-- Tab 2: Earnings -->
+        <div id="driver-tab-earnings" class="tab-panel page-panel">
+          <div id="driver-earnings-root"></div>
+        </div>
+
+        <!-- Tab 3: Account & Settings -->
+        <div id="driver-tab-account" class="tab-panel page-panel">
+          <div id="driver-account-root"></div>
+        </div>
+      </main>
+    </section>
+
+    <!-- ======================= ADMIN CONTROL CENTRE ======================= -->
+    <section id="view-admin" class="view admin-view" aria-label="Admin Control Centre">
+      <aside class="admin-sidebar" id="admin-sidebar">
+        <div class="admin-brand">
+          <span class="brand-mark"></span>
+          <div>
+            <strong>Campus Rider</strong>
+            <small>Admin Control Centre</small>
+          </div>
+        </div>
+        <nav class="admin-nav" id="admin-nav"></nav>
+        <div class="admin-sidebar-footer">
+          <button class="btn btn-ghost btn-sm btn-block theme-toggle-btn" data-action="toggle-theme">
+            <span class="theme-icon"></span>
+            <span>Switch Theme</span>
+          </button>
+          <button class="btn btn-secondary btn-sm btn-block" id="btn-admin-logout">Sign Out</button>
+        </div>
+      </aside>
+
+      <div class="admin-body">
+        <header class="admin-topbar">
+          <div class="admin-topbar-left">
+            <button class="icon-btn mobile-only" id="btn-admin-menu" aria-label="Open admin menu">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <div>
+              <h1 id="admin-page-title">Dashboard</h1>
+              <p id="admin-page-subtitle">Real-time overview for Bingham University, Karu</p>
+            </div>
+          </div>
+          <div class="admin-topbar-right">
+            <button class="icon-btn theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle theme">
+              <span class="theme-icon"></span>
+            </button>
+            <button class="btn btn-secondary btn-sm" id="btn-admin-logout-top">Sign Out</button>
+          </div>
+        </header>
+
+        <main id="admin-content" class="admin-content"></main>
+      </div>
+    </section>
+  </div>
+
+  <!-- Leaflet 1.9.4 JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="security.js"></script>
+  <script src="data.js"></script>
+  <script src="map.js"></script>
+  <script src="admin.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

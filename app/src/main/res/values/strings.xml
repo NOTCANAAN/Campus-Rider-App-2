@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Campus Rider</string>
+    <string name="app_tagline">Bingham University • Karu Campus Mobility</string>
+    <string name="auth_login_tab">Sign In</string>
+    <string name="auth_signup_tab">Sign Up</string>
+    <string name="auth_phone_label">Phone Number</string>
+    <string name="auth_phone_hint">e.g. 0803 123 4567</string>
+    <string name="auth_email_optional_label">Email (Optional)</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_full_name_label">Full Name</string>
+    <string name="auth_student_id_label">Matric / Student ID</string>
+    <string name="auth_university_label">Private University in Nigeria</string>
+    <string name="auth_role_rider">Rider</string>
+    <string name="auth_role_driver">Driver</string>
+    <string name="auth_role_admin">Admin</string>
+    <string name="id_gate_title">Upload Student ID Card</string>
+    <string name="id_gate_subtitle">Upload a clear photo of your student ID card once to unlock unlimited campus rides.</string>
+    <string name="id_gate_button">Upload ID Card Photo</string>
+    <string name="rider_tab_map">Ride</string>
+    <string name="rider_tab_history">Trips</string>
+    <string name="rider_tab_profile">Profile</string>
+    <string name="driver_tab_dispatch">Dispatch</string>
+    <string name="driver_tab_earnings">Earnings</string>
+    <string name="driver_tab_profile">Profile</string>
+    <string name="admin_portal_title">Admin Control Centre</string>
+    <string name="cd_app_logo">Campus Rider logo</string>
+    <string name="cd_keke_illustration">Campus Rider Keke Napep moving left</string>
+    <string name="cd_campus_hero">Bingham University campus network</string>
+    <string name="cd_user_avatar">User profile photo</string>
+    <string name="cd_student_id">Student ID card photo</string>
+    <string name="cd_locate_me">Center map on my location</string>
+    <string name="cd_fit_campus">Fit entire Bingham campus</string>
+    <string name="cd_sync_osm">Sync OpenStreetMap campus data</string>
+    <string name="cd_swap_route">Swap pickup and destination</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_back">Go back</string>
+</resources>

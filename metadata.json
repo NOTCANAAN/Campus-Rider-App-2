@@ -1,0 +1,6 @@
+{
+  "name": "Campus Rider",
+  "description": "Bingham University campus ride-hailing app for keke and bike trips with real OpenStreetMap navigation, OSRM routing, rider/driver modes, and an RBAC Admin Control Centre.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
