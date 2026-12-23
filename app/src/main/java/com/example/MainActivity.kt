@@ -240,6 +240,20 @@ class MainActivity : ComponentActivity() {
                 activity.startActivity(Intent.createChooser(intent, title))
             }
         }
+
+        @JavascriptInterface
+        fun loadState(): String {
+            return activity.getSharedPreferences("campus_rider_web_state", MODE_PRIVATE)
+                .getString("state_json", "") ?: ""
+        }
+
+        @JavascriptInterface
+        fun saveState(json: String) {
+            activity.getSharedPreferences("campus_rider_web_state", MODE_PRIVATE)
+                .edit()
+                .putString("state_json", json)
+                .apply()
+        }
     }
 
     override fun onDestroy() {

@@ -191,13 +191,15 @@ fun AccountStatsStrip(
                 label = if (isRider) "Completed" else "Trips Done",
                 modifier = Modifier.weight(1f)
             )
-            VerticalHairline()
-            StatColumn(
-                value = formatNgn(totalAmountNgn),
-                label = if (isRider) "Total Spent" else "Total Earned",
-                highlighted = true,
-                modifier = Modifier.weight(1.2f)
-            )
+            if (!isRider) {
+                VerticalHairline()
+                StatColumn(
+                    value = formatNgn(totalAmountNgn),
+                    label = "Total Earned",
+                    highlighted = true,
+                    modifier = Modifier.weight(1.2f)
+                )
+            }
             VerticalHairline()
             StatColumn(
                 value = secondaryValue,

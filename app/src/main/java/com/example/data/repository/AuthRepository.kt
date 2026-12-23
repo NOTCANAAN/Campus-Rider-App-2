@@ -28,12 +28,11 @@ class AuthRepository(
     fun observeUser(id: Long): Flow<UserEntity?> = userDao.observeById(id)
 
     suspend fun normalizePhone(raw: String): String {
-        val digits = raw.filter { it.isDigit() }
-        return when {
-            digits.startsWith("234") && digits.length == 13 -> "0${digits.substring(3)}"
-            digits.startsWith("0") && digits.length == 11 -> digits
-            else -> digits
-        }
+        var digits = raw.filter { it.isDigit() }
+        if (digits.startsWith("234") && digits.length >= 13) digits = digits.substring(3)
+        while (digits.startsWith("00")) digits = digits.substring(1)
+        if (digits.length == 10) digits = "0$digits"
+        return digits
     }
 
     suspend fun login(phoneRaw: String, password: String): Result<UserEntity> = runCatching {

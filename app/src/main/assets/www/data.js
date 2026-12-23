@@ -98,6 +98,9 @@ window.CRData = (() => {
       { id: 'loc_omega', name: 'Omega', category: 'Cafeteria', lat: 8.95595, lng: 7.70210, plusCode: '', status: 'APPROXIMATE', popular: false, description: 'Cafeteria — Approximate until verified.' },
       { id: 'loc_ngk', name: 'NGK', category: 'Cafeteria', lat: 8.95485, lng: 7.70010, plusCode: '', status: 'APPROXIMATE', popular: false, description: 'Student eatery — Approximate until verified.' },
       { id: 'loc_ultimate', name: 'Ultimate', category: 'Cafeteria', lat: 8.95620, lng: 7.70280, plusCode: '', status: 'APPROXIMATE', popular: false, description: 'Eatery near hostel corridor — Approximate until verified.' },
+      { id: 'loc_etc_cafe', name: 'ETC Cafe', category: 'Cafeteria', lat: 8.95705, lng: 7.69890, plusCode: '', status: 'APPROXIMATE', popular: false, description: 'Campus cafeteria — Approximate until verified.' },
+      { id: 'loc_indomie_plaza', name: 'Indomie Plaza', category: 'Plaza', lat: 8.95745, lng: 7.69885, plusCode: '', status: 'APPROXIMATE', popular: false, description: 'Student plaza & food spot — Approximate until verified.' },
+      { id: 'loc_clinic', name: 'Bingham Clinic', category: 'Facility', lat: 8.95655, lng: 7.70015, plusCode: '', status: 'APPROXIMATE', popular: true, description: 'University health clinic — Approximate until verified.' },
 
       // === ACADEMIC, ADMIN, LIBRARY & GATE ===
       { id: 'loc_senate', name: 'Senate Building', category: 'Admin', lat: 8.95635, lng: 7.69820, plusCode: '', status: 'APPROXIMATE', popular: true, description: 'Central administrative block — Approximate until verified.' },

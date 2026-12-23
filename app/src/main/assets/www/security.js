@@ -82,11 +82,10 @@ window.CRSecurity = (() => {
   }
 
   function normalizePhone(raw) {
-    let digits = String(raw || '').replace(/[^\d+]/g, '');
-    if (digits.startsWith('+234')) digits = '0' + digits.slice(4);
-    else if (digits.startsWith('234') && digits.length >= 13) digits = '0' + digits.slice(3);
-    digits = digits.replace(/\D/g, '');
-    if (digits.length === 10 && /^[789]/.test(digits)) digits = '0' + digits;
+    let digits = String(raw || '').replace(/\D/g, '');
+    if (digits.startsWith('234') && digits.length >= 13) digits = digits.slice(3);
+    while (digits.startsWith('00')) digits = digits.slice(1);
+    if (digits.length === 10) digits = '0' + digits;
     return digits;
   }
 
