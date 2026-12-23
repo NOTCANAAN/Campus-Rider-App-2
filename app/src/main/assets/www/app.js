@@ -19,12 +19,12 @@
   let riderTab = 'ride';
   let driverTab = 'dispatch';
   let accountSubpage = 'home';
-  let riderSheetMode = 'home';
-  let dismissedPromoIds = new Set();
   let historyFilter = 'ALL';
   let pickupId = 'loc_portfolio';
   let dropoffId = 'loc_ict';
   let selectedVehicle = 'KEKE';
+  let riderSheetMode = 'home';
+  let focusInlineSearch = false;
   let routeInfo = null;
   let welcomeSlide = 0;
   let welcomeTimer = null;
@@ -345,6 +345,7 @@
     state.currentUserId = null;
     accountSubpage = 'home';
     riderSheetMode = 'home';
+    focusInlineSearch = false;
     save();
     M.destroy('rider');
     M.destroy('driver');
@@ -383,6 +384,13 @@
     switchRiderTab(riderTab);
   }
 
+  function getPreferredMapLayer() {
+    if (state.mapLayer === 'street' || state.mapLayer === 'satellite' || state.mapLayer === 'dark') {
+      return state.mapLayer;
+    }
+    return state.lowBandwidth ? 'dark' : 'street';
+  }
+
   function switchRiderTab(tab) {
     riderTab = tab;
     document.querySelectorAll('[data-rider-tab]').forEach((b) => b.classList.toggle('active', b.dataset.riderTab === tab));
@@ -390,7 +398,7 @@
     document.getElementById(`rider-tab-${tab}`)?.classList.add('active');
 
     if (tab === 'ride') {
-      const layer = state.lowBandwidth ? 'dark' : 'street';
+      const layer = getPreferredMapLayer();
       M.create('rider', 'rider-map', layer);
       syncLayerButtons('rider', layer);
       refreshRiderMapAndSheet();
@@ -409,20 +417,20 @@
   const PEEK_WITH_SUGGEST = 154;
 
   function getPeekHeight(panel) {
-    if (!panel) return PEEK_DEFAULT;
-    if (panel.querySelector('.bolt-home-root')) return 128;
-    return panel.querySelector('.sheet-suggest-row') ? PEEK_WITH_SUGGEST : PEEK_DEFAULT;
+    if (panel && panel.classList.contains('is-home')) return 98;
+    return panel && panel.querySelector('.sheet-suggest-row') ? PEEK_WITH_SUGGEST : PEEK_DEFAULT;
   }
 
   function getSheetMetrics(panel) {
     const workspace = panel.closest('.map-workspace');
     const totalH = (workspace && workspace.clientHeight) || window.innerHeight || 720;
-    const sheetH = panel.offsetHeight || Math.round(totalH * 0.84);
+    const sheetH = panel.offsetHeight || Math.round(totalH * 0.86);
     const peekH = getPeekHeight(panel);
     const maxTranslate = Math.max(0, sheetH - peekH);
-    const isBoltHome = !!panel.querySelector('.bolt-home-root');
-    const halfRatio = isBoltHome ? 0.62 : 0.56;
-    const halfVisible = Math.min(sheetH, Math.max(360, Math.round(totalH * halfRatio)));
+    const isHome = panel && panel.classList.contains('is-home');
+    const halfRatio = isHome ? 0.60 : 0.56;
+    const halfMin = isHome ? 412 : 352;
+    const halfVisible = Math.min(sheetH, Math.max(halfMin, Math.round(totalH * halfRatio)));
     const halfTranslate = Math.max(0, sheetH - halfVisible);
     return { sheetH, peekH, maxTranslate, halfTranslate };
   }
@@ -559,6 +567,13 @@
           e.stopPropagation();
           return;
         }
+        if (bar.classList.contains('home-peek-bar')) {
+          riderSheetMode = 'route';
+          focusInlineSearch = true;
+          sheetSnaps.rider = 'expanded';
+          refreshRiderMapAndSheet();
+          return;
+        }
         cycleSheetSnap(kind);
       };
     }
@@ -579,9 +594,9 @@
     bar.querySelectorAll('[data-pop-loc]').forEach((chip) => {
       chip.onclick = () => {
         dropoffId = chip.dataset.popLoc;
+        riderSheetMode = 'route';
         const loc = state.locations.find((x) => x.id === dropoffId);
         if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
-        riderSheetMode = 'route';
         if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half';
         refreshRiderMapAndSheet();
       };
@@ -596,7 +611,6 @@
   async function refreshRiderMapAndSheet() {
     const user = getUser();
     if (!user) return;
-    renderAnnouncementStrip('rider-announcement-bar', 'RIDER');
     renderPopularBar();
 
     const activeTrip = getActiveRiderTrip(user);
@@ -608,8 +622,18 @@
     M.renderLocations('rider', state.locations, {
       pickupId: pickup?.id,
       dropoffId: dropoff?.id,
-      onSetPickup: (id) => { pickupId = id; riderSheetMode = 'route'; if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half'; refreshRiderMapAndSheet(); },
-      onSetDropoff: (id) => { dropoffId = id; riderSheetMode = 'route'; if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half'; refreshRiderMapAndSheet(); }
+      onSetPickup: (id) => {
+        pickupId = id;
+        riderSheetMode = 'route';
+        if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half';
+        refreshRiderMapAndSheet();
+      },
+      onSetDropoff: (id) => {
+        dropoffId = id;
+        riderSheetMode = 'route';
+        if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half';
+        refreshRiderMapAndSheet();
+      }
     });
     M.renderDrivers('rider', state.users.filter((u) => u.role === 'DRIVER'));
 
@@ -620,7 +644,7 @@
 
     if (pickup && dropoff && pickup.id !== dropoff.id) {
       const osrm = await M.drawRoute('rider', pickup, dropoff, selectedVehicle);
-      if (osrm && riderTab === 'ride' && currentView === 'rider') {
+      if (osrm && riderTab === 'ride' && currentView === 'rider' && document.activeElement?.id !== 'sheet-dest-search') {
         routeInfo = osrm;
         renderRiderSheet(user, pickup, dropoff, getActiveRiderTrip(user));
       }
@@ -674,125 +698,204 @@
     `).join('');
   }
 
-  function buildServiceTileArt(kind) {
-    if (kind === 'KEKE') {
-      return `<svg viewBox="0 0 64 48" fill="none" aria-hidden="true">
-        <path d="M12 31V19c0-5 4-9 9-9h20c4.4 0 8.2 3.1 9.1 7.4L52 27c.5 2.4-1.3 4.6-3.7 4.6H12Z" fill="#2A263A" stroke="#DDD6FE" stroke-width="1.6"/>
-        <path d="M14 19c0-4.2 3.4-7.6 7.6-7.6h18.5c3.2 0 6 2 7 5H14V19Z" fill="#7C3AED"/>
-        <path d="M16 20h15v9H16v-9Z" fill="#FFFFFF" fill-opacity="0.9"/>
-        <path d="M35 20h11l1.6 7H35v-7Z" fill="#A855F7" fill-opacity="0.45"/>
-        <rect x="9" y="29" width="44" height="5" rx="2.5" fill="#FFFFFF"/>
-        <circle cx="20" cy="37" r="6.2" fill="#09090D" stroke="#FFFFFF" stroke-width="2.4"/>
-        <circle cx="20" cy="37" r="2.2" fill="#A855F7"/>
-        <circle cx="44" cy="37" r="6.2" fill="#09090D" stroke="#FFFFFF" stroke-width="2.4"/>
-        <circle cx="44" cy="37" r="2.2" fill="#A855F7"/>
-      </svg>`;
+  function buildBoltPromoStripHtml(user) {
+    const cards = [];
+    const activeAnns = (state.announcements || []).filter(
+      (a) => !dismissedAnnIds.has(a.id) && (a.audience === 'ALL' || a.audience === 'RIDER')
+    );
+    activeAnns.forEach((ann) => {
+      cards.push({
+        dismissId: ann.id,
+        secondary: false,
+        title: ann.title,
+        body: ann.body,
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3H4v7l9.59 9.59a2 2 0 0 0 2.82 0l4.18-4.18a2 2 0 0 0 0-2.82Z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>`
+      });
+    });
+
+    const kekePromo = state.fares?.KEKE;
+    const bikePromo = state.fares?.BIKE;
+    const promoFare = (kekePromo?.promoPct > 0 ? kekePromo : bikePromo?.promoPct > 0 ? bikePromo : null);
+    if (promoFare && !dismissedAnnIds.has('fare_promo_banner')) {
+      cards.push({
+        dismissId: 'fare_promo_banner',
+        secondary: false,
+        title: promoFare.promoLabel || `${promoFare.promoPct}% off campus rides`,
+        body: `${promoFare.promoPct}% discount applied automatically at checkout.`,
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3H4v7l9.59 9.59a2 2 0 0 0 2.82 0l4.18-4.18a2 2 0 0 0 0-2.82Z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>`
+      });
     }
-    if (kind === 'BIKE') {
-      // Echoes our chosen Option 1 half-bike icon
-      return `<svg viewBox="0 0 64 48" fill="none" aria-hidden="true">
-        <circle cx="38" cy="31" r="10.5" stroke="#FFFFFF" stroke-width="4"/>
-        <circle cx="38" cy="31" r="6.2" stroke="#A855F7" stroke-width="2.2"/>
-        <path d="M24 10h4c1.6 0 3 1 3.6 2.5L38 31" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M24 25l5.5-7" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
-        <path d="M33.5 13a3.8 3.8 0 0 1 0 7.6V13Z" fill="#DDD6FE"/>
-        <rect x="16" y="8" width="8.5" height="4.2" rx="2.1" fill="#A855F7"/>
-      </svg>`;
+
+    if (user?.pinEnabled && !dismissedAnnIds.has('pin_safety_banner')) {
+      cards.push({
+        dismissId: 'pin_safety_banner',
+        secondary: true,
+        title: 'Boarding PIN protection',
+        body: 'Verify your ride safely with your personal 4-digit PIN.',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>`
+      });
+    } else if (!dismissedAnnIds.has('verified_campus_banner')) {
+      cards.push({
+        dismissId: 'verified_campus_banner',
+        secondary: true,
+        title: 'Verified campus stops',
+        body: 'Quick pickups across Bingham hostels, Chapel & ICT Centre.',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`
+      });
     }
-    return `<svg viewBox="0 0 64 48" fill="none" aria-hidden="true">
-      <path d="M32 6 51 15.5v17L32 42 13 32.5v-17L32 6Z" fill="#7C3AED"/>
-      <path d="M32 6 51 15.5 32 25 13 15.5 32 6Z" fill="#A855F7"/>
-      <path d="M32 25v17L13 32.5v-17L32 25Z" fill="#5B21B6"/>
-      <path d="M22.5 10.7 41.5 20.2v7l-5.5 2.7v-7L17 13.5l5.5-2.8Z" fill="#FFFFFF" fill-opacity="0.92"/>
-      <path d="M40 31v-5m0 0-2.5 2.5M40 26l2.5 2.5M46 28v-5m0 0-2.5 2.5M46 23l2.5 2.5" stroke="#DDD6FE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>`;
+
+    if (!cards.length) return '';
+    return `
+      <div class="bolt-promo-strip" aria-label="Campus updates">
+        ${cards.map((c) => `
+          <div class="bolt-promo-card ${c.secondary ? 'secondary' : ''}">
+            <div class="bolt-promo-icon ${c.secondary ? 'invert' : ''}" aria-hidden="true">${c.icon}</div>
+            <div class="bolt-promo-copy">
+              <strong>${S.escapeHtml(c.title)}</strong>
+              <span>${S.escapeHtml(c.body)}</span>
+            </div>
+            <button type="button" class="bolt-promo-dismiss" data-dismiss-promo="${S.escapeHtml(c.dismissId)}" aria-label="Dismiss">&times;</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
   }
 
   function buildRecentDestinationsHtml(user) {
-    const clockSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
-    const homeSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>`;
     const items = [];
     const seen = new Set();
-
-    const pushItem = (id, titleOverride, subOverride, isHome) => {
+    const pushLoc = (id, isRecent) => {
       if (!id || seen.has(id)) return;
       const loc = state.locations.find((l) => l.id === id);
       if (!loc) return;
       seen.add(id);
-      const defaultSub = loc.status === 'VERIFIED'
-        ? `Verified • ${loc.category}, Bingham`
-        : `${loc.category} (Approx) • Bingham`;
-      items.push({
-        id: loc.id,
-        title: titleOverride || loc.name,
-        sub: subOverride || defaultSub,
-        icon: isHome ? homeSvg : clockSvg
-      });
+      items.push({ loc, isRecent });
     };
 
-    // Prioritize recent rider trip destinations first, then saved places & campus anchors
-    state.trips
-      .filter((t) => user && t.riderId === user.id)
-      .slice(0, 3)
-      .forEach((t) => pushItem(t.dropoffId, t.dropoffName, `Recent • ${t.pickupName} → ${t.dropoffName}`, false));
+    const userTrips = (state.trips || []).filter((t) => t.riderId === user.id && t.dropoffId);
+    userTrips.slice(0, 6).forEach((t) => pushLoc(t.dropoffId, true));
+    if (user.savedFacultyId) pushLoc(user.savedFacultyId, false);
+    if (user.savedHomeId) pushLoc(user.savedHomeId, false);
+    ['loc_chapel', 'loc_ict', 'loc_new_boys', 'loc_big_cafe'].forEach((id) => pushLoc(id, false));
 
-    if (user?.savedFacultyId) pushItem(user.savedFacultyId, null, 'Saved Faculty • Bingham University', false);
-    if (user?.savedHomeId) pushItem(user.savedHomeId, null, 'Saved Hostel • Bingham University', true);
-    ['loc_chapel', 'loc_ict', 'loc_big_cafe', 'loc_green_plaza'].forEach((id) => pushItem(id, null, null, false));
+    const clockIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+    const pinIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`;
 
-    return items.slice(0, 4).map((item) => `
-      <button type="button" class="bolt-dest-row ${item.id === dropoffId ? 'active' : ''}" data-home-dest="${item.id}">
-        <span class="bolt-dest-icon">${item.icon}</span>
+    return items.slice(0, 4).map(({ loc, isRecent }) => `
+      <button type="button" class="bolt-dest-row" data-home-dest="${loc.id}">
+        <span class="bolt-dest-icon" aria-hidden="true">${isRecent ? clockIcon : pinIcon}</span>
         <span class="bolt-dest-text">
-          <strong>${S.escapeHtml(item.title)}</strong>
-          <small>${S.escapeHtml(item.sub)}</small>
+          <strong>${S.escapeHtml(loc.name)}</strong>
+          <small>${S.escapeHtml(loc.category)} • ${loc.status === 'VERIFIED' ? (loc.plusCode ? `${loc.plusCode} • Bingham` : 'Verified • Bingham') : 'Approximate • Bingham'}</small>
         </span>
       </button>
     `).join('');
   }
 
-  function buildBoltPromoStripHtml(user, activeFare) {
-    const cards = [];
-    const activeAnn = state.announcements.find((a) => (a.audience === 'ALL' || a.audience === 'RIDER') && !dismissedPromoIds.has(`ann_${a.id}`));
-    if (activeAnn) {
-      cards.push({
-        id: `ann_${activeAnn.id}`,
-        title: activeAnn.title,
-        sub: activeAnn.body,
-        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8Z"/><circle cx="7" cy="7" r="1.3"/></svg>`
-      });
-    } else if (activeFare.promoPct > 0 && !dismissedPromoIds.has('promo_fare')) {
-      cards.push({
-        id: 'promo_fare',
-        title: `${activeFare.promoPct}% off campus rides`,
-        sub: activeFare.promoLabel || 'Applied automatically on your next trip',
-        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8Z"/><circle cx="7" cy="7" r="1.3"/></svg>`
-      });
-    }
-    if (user?.pinEnabled && !dismissedPromoIds.has('tip_pin')) {
-      cards.push({
-        id: 'tip_pin',
-        title: `Boarding PIN: ${user.boardingPin || '----'}`,
-        sub: 'Share only when entering your Keke or Bike',
-        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.6 3 8.1 7 9 4-.9 7-4.4 7-9V6l-7-3Z"/><path d="m9.2 12.2 1.9 1.9 3.8-4"/></svg>`
-      });
-    }
-    if (!cards.length) return '';
-    const solo = cards.length === 1;
-    return `
-      <div class="bolt-promo-strip" aria-label="Campus updates">
-        ${cards.map((c) => `
-          <div class="bolt-promo-card ${solo ? 'solo' : ''}">
-            <span class="bolt-promo-icon">${c.icon}</span>
-            <div class="bolt-promo-text">
-              <strong>${S.escapeHtml(c.title)}</strong>
-              <small>${S.escapeHtml(c.sub)}</small>
+  function renderRiderHomeSheet(panel, user) {
+    panel.classList.add('is-home');
+    const hasPromo = (state.fares?.KEKE?.promoPct > 0) || (state.fares?.BIKE?.promoPct > 0);
+    const promoStrip = buildBoltPromoStripHtml(user);
+    const destRows = buildRecentDestinationsHtml(user);
+
+    panel.innerHTML = `
+      <div class="sheet-grab-area" aria-label="Drag to resize panel">
+        <div class="sheet-drag-handle-zone" aria-hidden="true">
+          <div class="sheet-handle"></div>
+        </div>
+        <button type="button" class="where-to-bar home-peek-bar">
+          <div class="where-to-left">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <div style="min-width:0;">
+              <div class="where-to-title">Where to?</div>
             </div>
-            <button type="button" class="bolt-promo-close" data-dismiss-promo="${S.escapeHtml(c.id)}" aria-label="Dismiss">&times;</button>
           </div>
-        `).join('')}
+        </button>
+      </div>
+      <div class="sheet-scroll-body">
+        ${promoStrip}
+        <h2 class="bolt-home-heading">Let's get you on your way.</h2>
+
+        <div class="bolt-service-grid" role="group" aria-label="Choose service">
+          <button type="button" class="bolt-service-tile" data-home-service="KEKE">
+            <span class="bolt-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 16H3.5v-6a4 4 0 0 1 4-4h6a3.5 3.5 0 0 1 3.1 1.9L19 12h1a1.5 1.5 0 0 1 1.5 1.5V16H19"/><path d="M3.5 12H19M10.5 6v6M9.2 16h5.6"/><circle cx="7" cy="16.5" r="2.2"/><circle cx="16.8" cy="16.5" r="2.2"/></svg>
+            </span>
+            <strong>Keke</strong>
+          </button>
+
+          <button type="button" class="bolt-service-tile" data-home-service="BIKE">
+            ${hasPromo ? `<span class="bolt-tile-badge" aria-label="Promo available"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3H4v7l9.59 9.59a2 2 0 0 0 2.82 0l4.18-4.18a2 2 0 0 0 0-2.82Z"/></svg></span>` : ''}
+            <span class="bolt-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="16.5" r="2.5"/><circle cx="18" cy="16.5" r="2.5"/><path d="M8.5 16.5h4L16 11.5"/><path d="M5.5 12.5h4.8l1.6-2h3.7"/><path d="M18 16.5 14.6 8h2.2"/></svg>
+            </span>
+            <strong>Bike</strong>
+          </button>
+
+          <button type="button" class="bolt-service-tile" data-home-service="PARCEL">
+            <span class="bolt-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+            </span>
+            <strong>Send Parcel</strong>
+          </button>
+        </div>
+
+        <button type="button" class="bolt-where-btn" id="btn-home-where-to">
+          <span class="bolt-where-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span>Where to?</span>
+          </span>
+        </button>
+
+        <div class="bolt-dest-list" aria-label="Recent and suggested destinations">
+          ${destRows}
+        </div>
       </div>
     `;
+
+    bindSheetDrag('rider');
+
+    panel.querySelectorAll('[data-dismiss-promo]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        dismissedAnnIds.add(btn.dataset.dismissPromo);
+        renderRiderHomeSheet(panel, user);
+      };
+    });
+
+    panel.querySelectorAll('[data-home-service]').forEach((tile) => {
+      tile.onclick = () => {
+        selectedVehicle = tile.dataset.homeService;
+        riderSheetMode = 'route';
+        sheetSnaps.rider = selectedVehicle === 'PARCEL' ? 'expanded' : 'half';
+        refreshRiderMapAndSheet();
+      };
+    });
+
+    document.getElementById('btn-home-where-to').onclick = () => {
+      riderSheetMode = 'route';
+      focusInlineSearch = true;
+      sheetSnaps.rider = 'expanded';
+      refreshRiderMapAndSheet();
+    };
+
+    panel.querySelectorAll('[data-home-dest]').forEach((row) => {
+      row.onclick = () => {
+        const targetId = row.dataset.homeDest;
+        if (targetId === pickupId) {
+          dropoffId = targetId;
+          const fallback = state.locations.find((x) => x.id !== targetId);
+          if (fallback) pickupId = fallback.id;
+        } else {
+          dropoffId = targetId;
+        }
+        const loc = state.locations.find((x) => x.id === targetId);
+        if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
+        riderSheetMode = 'route';
+        sheetSnaps.rider = 'half';
+        refreshRiderMapAndSheet();
+      };
+    });
   }
 
   function renderRiderSheet(user, pickup, dropoff, activeTrip) {
@@ -801,6 +904,7 @@
 
     // Active Trip / Searching Radar State
     if (activeTrip) {
+      panel.classList.remove('is-home');
       if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half';
       if (activeTrip.status === 'SEARCHING') {
         panel.innerHTML = buildSheetFrame(
@@ -881,6 +985,7 @@
 
     // Student ID Gate until Admin approves
     if (user.idStatus !== 'APPROVED') {
+      panel.classList.remove('is-home');
       const isPending = user.idStatus === 'PENDING';
       const isRejected = user.idStatus === 'REJECTED';
       panel.innerHTML = buildSheetFrame(
@@ -912,7 +1017,14 @@
       return;
     }
 
-    // Shared fare estimates
+    // Bolt-inspired Home Sheet (default)
+    if (riderSheetMode === 'home') {
+      renderRiderHomeSheet(panel, user);
+      return;
+    }
+
+    // Route & Booking Sheet (with inline destination search)
+    panel.classList.remove('is-home');
     const dist = routeInfo ? routeInfo.distanceKm : 0.8;
     const dur = routeInfo ? routeInfo.durationMin : 4;
     const kekeFare = estimateFare('KEKE', dist, dur);
@@ -920,92 +1032,121 @@
     const parcelFare = estimateFare('PARCEL', dist, dur);
     const activeFare = selectedVehicle === 'BIKE' ? bikeFare : selectedVehicle === 'PARCEL' ? parcelFare : kekeFare;
 
-    // ---- BOLT-INSPIRED RIDER HOME SHEET ----
-    if (riderSheetMode === 'home') {
-      const promoHtml = buildBoltPromoStripHtml(user, activeFare);
-      const destListHtml = buildRecentDestinationsHtml(user);
+    const optionsHtml = (selectedId) => state.locations.map((l) =>
+      `<option value="${l.id}" ${l.id === selectedId ? 'selected' : ''}>${S.escapeHtml(l.name)}${l.status !== 'VERIFIED' ? ' (Approx)' : ''}</option>`
+    ).join('');
 
-      panel.innerHTML = `
-        <div class="bolt-home-root" style="display:flex;flex-direction:column;height:100%;min-height:0;">
-          <div class="sheet-grab-area" aria-label="Drag to resize panel" style="padding-bottom:4px;">
-            <div class="sheet-drag-handle-zone" aria-hidden="true">
-              <div class="sheet-handle"></div>
-            </div>
-          </div>
-          <div class="sheet-scroll-body" style="gap:14px;padding-top:2px;">
-            ${promoHtml}
-            <h2 class="bolt-home-heading">Let's get you on your way.</h2>
-
-            <div class="bolt-service-grid" role="group" aria-label="Choose a service">
-              <button type="button" class="bolt-service-tile ${selectedVehicle === 'KEKE' ? 'active' : ''}" data-home-service="KEKE">
-                <span class="bolt-tile-art">${buildServiceTileArt('KEKE')}</span>
-                <strong>Keke</strong>
-                <small>Let's get moving</small>
-              </button>
-              <button type="button" class="bolt-service-tile ${selectedVehicle === 'BIKE' ? 'active' : ''}" data-home-service="BIKE">
-                ${bikeFare.promoPct > 0 ? `<span class="bolt-tile-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8Z"/></svg></span>` : ''}
-                <span class="bolt-tile-art">${buildServiceTileArt('BIKE')}</span>
-                <strong>Bike</strong>
-                <small>Fast pickup</small>
-              </button>
-              <button type="button" class="bolt-service-tile ${selectedVehicle === 'PARCEL' ? 'active' : ''}" data-home-service="PARCEL">
-                <span class="bolt-tile-art">${buildServiceTileArt('PARCEL')}</span>
-                <strong>Send Parcel</strong>
-                <small>Send or receive</small>
-              </button>
-            </div>
-
-            <button type="button" class="where-to-bar" id="btn-home-where-to">
-              <div class="where-to-left">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-                <div style="min-width:0;">
-                  <div class="where-to-title">Where to?</div>
-                </div>
-              </div>
-              <span class="where-to-pill">${S.formatNgn(activeFare.total)}</span>
-            </button>
-
-            <div class="bolt-dest-list" aria-label="Suggested and recent destinations">
-              ${destListHtml}
-            </div>
-          </div>
+    const suggestHtml = buildSuggestedPlacesHtml(user);
+    panel.innerHTML = `
+      <div class="sheet-grab-area" aria-label="Drag to resize panel">
+        <div class="sheet-drag-handle-zone" aria-hidden="true">
+          <div class="sheet-handle"></div>
         </div>
-      `;
+        <div class="route-mode-header">
+          <button type="button" class="route-back-btn" id="btn-route-back" aria-label="Back to home">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+          </button>
+          <div class="route-mode-title" style="flex:1;min-width:0;">Plan your ride</div>
+          <span class="where-to-pill">${S.formatNgn(activeFare.total)}</span>
+        </div>
+      </div>
+      <div class="sheet-suggest-row" aria-label="Suggested places">${suggestHtml}</div>
+      <div class="sheet-scroll-body">
+        <div class="inline-search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="sheet-dest-search" type="text" placeholder="Search Chapel, ICT, Hostels, Plus Code..." autocomplete="off" />
+          <button type="button" id="btn-sheet-clear-search" class="clear-btn hidden" aria-label="Clear search">&times;</button>
+          <div id="sheet-search-results" class="search-dropdown hidden"></div>
+        </div>
 
-      bindSheetDrag('rider');
+        <div class="route-card">
+          <div class="route-inputs">
+            <div class="route-pick">
+              <span class="pin-dot pickup"></span>
+              <select id="sel-pickup" aria-label="Pickup location">${optionsHtml(pickup.id)}</select>
+            </div>
+            <div class="route-pick">
+              <span class="pin-dot dropoff"></span>
+              <select id="sel-dropoff" aria-label="Dropoff location">${optionsHtml(dropoff.id)}</select>
+            </div>
+          </div>
+          <button type="button" class="icon-btn" id="btn-swap-locs" aria-label="Swap pickup and dropoff" title="Swap">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 16-4-4 4-4M17 8l4 4-4 4M3 12h18"/></svg>
+          </button>
+        </div>
 
-      panel.querySelectorAll('[data-dismiss-promo]').forEach((btn) => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          dismissedPromoIds.add(btn.dataset.dismissPromo);
-          renderRiderSheet(user, pickup, dropoff, null);
-        };
-      });
+        <div class="vehicle-grid">
+          <button type="button" class="vehicle-card ${selectedVehicle === 'KEKE' ? 'active' : ''}" data-veh="KEKE">
+            <strong>Keke</strong>
+            <span>${S.formatNgn(kekeFare.total)}</span>
+            <small>${dur} min</small>
+          </button>
+          <button type="button" class="vehicle-card ${selectedVehicle === 'BIKE' ? 'active' : ''}" data-veh="BIKE">
+            <strong>Bike</strong>
+            <span>${S.formatNgn(bikeFare.total)}</span>
+            <small>${Math.max(2, dur - 1)} min</small>
+          </button>
+          <button type="button" class="vehicle-card ${selectedVehicle === 'PARCEL' ? 'active' : ''}" data-veh="PARCEL">
+            <strong>Send Parcel</strong>
+            <span>${S.formatNgn(parcelFare.total)}</span>
+            <small>Door drop</small>
+          </button>
+        </div>
 
-      panel.querySelectorAll('[data-home-service]').forEach((tile) => {
-        tile.onclick = () => {
-          selectedVehicle = tile.dataset.homeService;
-          if (selectedVehicle === 'PARCEL') {
-            riderSheetMode = 'route';
-            sheetSnaps.rider = 'expanded';
-          }
-          renderRiderSheet(user, pickup, dropoff, null);
-        };
-      });
+        ${selectedVehicle === 'PARCEL' ? `
+          <div class="surface-card" style="padding:12px;gap:8px;">
+            <strong style="font-size:0.84rem;">Parcel Recipient Details</strong>
+            <div class="grid-2">
+              <div class="field"><label>Recipient Name *</label><input id="parcel-name" value="${S.escapeHtml(parcelDraft.recipientName)}" placeholder="e.g. David Eze" /></div>
+              <div class="field"><label>Recipient Phone *</label><input id="parcel-phone" type="tel" value="${S.escapeHtml(parcelDraft.recipientPhone)}" placeholder="0814 222 9900" /></div>
+            </div>
+            <div class="field"><label>Optional Note</label><input id="parcel-note" value="${S.escapeHtml(parcelDraft.note)}" placeholder="e.g. Leave with porter at gate" /></div>
+          </div>
+        ` : ''}
 
-      const homeWhereBtn = document.getElementById('btn-home-where-to');
-      if (homeWhereBtn) {
-        homeWhereBtn.onclick = () => {
-          riderSheetMode = 'route';
-          sheetSnaps.rider = 'half';
-          renderRiderSheet(user, pickup, dropoff, null);
-        };
-      }
+        <div class="route-summary-row">
+          <span>${dist.toFixed(2)} km • ${dur} min • <span style="color:var(--accent-bright);">${routeInfo?.source === 'OSRM' ? 'OSRM Road Route' : 'Campus Estimate'}</span></span>
+          <strong>${S.formatNgn(activeFare.total)}</strong>
+        </div>
 
-      panel.querySelectorAll('[data-home-dest]').forEach((row) => {
+        <button type="button" id="btn-book-ride" class="btn btn-primary btn-lg btn-block">
+          ${selectedVehicle === 'PARCEL' ? `Send Parcel • ${S.formatNgn(activeFare.total)}` : `Book ${selectedVehicle === 'BIKE' ? 'Bike' : 'Keke'} • ${S.formatNgn(activeFare.total)}`}
+        </button>
+      </div>
+    `;
+
+    bindSheetDrag('rider');
+
+    document.getElementById('btn-route-back').onclick = () => {
+      riderSheetMode = 'home';
+      focusInlineSearch = false;
+      sheetSnaps.rider = 'half';
+      refreshRiderMapAndSheet();
+    };
+
+    const sInput = document.getElementById('sheet-dest-search');
+    const sClear = document.getElementById('btn-sheet-clear-search');
+    const sBox = document.getElementById('sheet-search-results');
+    const updateInlineSearch = () => {
+      const q = sInput.value.trim().toLowerCase();
+      sClear.classList.toggle('hidden', !q);
+      if (!q) { sBox.classList.add('hidden'); return; }
+      const hits = state.locations.filter((l) =>
+        l.name.toLowerCase().includes(q) || l.category.toLowerCase().includes(q) || (l.plusCode || '').toLowerCase().includes(q)
+      );
+      sBox.innerHTML = hits.map((l) => `
+        <div class="search-item" data-inline-pick="${l.id}">
+          <div>
+            <strong>${S.escapeHtml(l.name)}</strong>
+            <small>${S.escapeHtml(l.category)} • ${l.status === 'VERIFIED' ? 'Verified' : 'Approximate'}</small>
+          </div>
+          <span class="badge ${l.status === 'VERIFIED' ? 'badge-purple' : 'badge-outline'}">${l.status === 'VERIFIED' ? 'PIN' : 'APPROX'}</span>
+        </div>
+      `).join('') || `<div class="search-item"><small>No campus landmarks match "${S.escapeHtml(q)}"</small></div>`;
+      sBox.classList.remove('hidden');
+      sBox.querySelectorAll('[data-inline-pick]').forEach((row) => {
         row.onclick = () => {
-          const targetId = row.dataset.homeDest;
-          if (!targetId) return;
+          const targetId = row.dataset.inlinePick;
           if (targetId === pickupId) {
             dropoffId = targetId;
             const fallback = state.locations.find((x) => x.id !== targetId);
@@ -1013,99 +1154,24 @@
           } else {
             dropoffId = targetId;
           }
-          const loc = state.locations.find((x) => x.id === targetId);
+          const loc = state.locations.find((x) => x.id === dropoffId);
           if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
-          riderSheetMode = 'route';
+          sBox.classList.add('hidden');
           sheetSnaps.rider = 'half';
           refreshRiderMapAndSheet();
         };
       });
-      return;
-    }
-
-    // ---- ROUTE & BOOKING CONFIRMATION SHEET ----
-    const optionsHtml = (selectedId) => state.locations.map((l) =>
-      `<option value="${l.id}" ${l.id === selectedId ? 'selected' : ''}>${S.escapeHtml(l.name)}${l.status !== 'VERIFIED' ? ' (Approx)' : ''}</option>`
-    ).join('');
-
-    const suggestHtml = buildSuggestedPlacesHtml(user);
-    panel.innerHTML = buildSheetFrame(
-      'Where to?',
-      `${pickup.name} → ${dropoff.name}`,
-      `${S.formatNgn(activeFare.total)}`,
-      `
-      <div class="row-between" style="margin-bottom:-2px;">
-        <button type="button" class="btn btn-ghost btn-xs" id="btn-route-back-home" style="padding-left:4px;gap:4px;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-          <span>Back to Home</span>
-        </button>
-        <span style="font-size:0.75rem;color:var(--text-faint);font-weight:600;">${S.escapeHtml(selectedVehicle)}</span>
-      </div>
-
-      <div class="route-card">
-        <div class="route-inputs">
-          <div class="route-pick">
-            <span class="pin-dot pickup"></span>
-            <select id="sel-pickup" aria-label="Pickup location">${optionsHtml(pickup.id)}</select>
-          </div>
-          <div class="route-pick">
-            <span class="pin-dot dropoff"></span>
-            <select id="sel-dropoff" aria-label="Dropoff location">${optionsHtml(dropoff.id)}</select>
-          </div>
-        </div>
-        <button type="button" class="icon-btn" id="btn-swap-locs" aria-label="Swap pickup and dropoff" title="Swap">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 16-4-4 4-4M17 8l4 4-4 4M3 12h18"/></svg>
-        </button>
-      </div>
-
-      <div class="vehicle-grid">
-        <button type="button" class="vehicle-card ${selectedVehicle === 'KEKE' ? 'active' : ''}" data-veh="KEKE">
-          <strong>Keke</strong>
-          <span>${S.formatNgn(kekeFare.total)}</span>
-          <small>${dur} min</small>
-        </button>
-        <button type="button" class="vehicle-card ${selectedVehicle === 'BIKE' ? 'active' : ''}" data-veh="BIKE">
-          <strong>Bike</strong>
-          <span>${S.formatNgn(bikeFare.total)}</span>
-          <small>${Math.max(2, dur - 1)} min</small>
-        </button>
-        <button type="button" class="vehicle-card ${selectedVehicle === 'PARCEL' ? 'active' : ''}" data-veh="PARCEL">
-          <strong>Send Parcel</strong>
-          <span>${S.formatNgn(parcelFare.total)}</span>
-          <small>Door drop</small>
-        </button>
-      </div>
-
-      ${selectedVehicle === 'PARCEL' ? `
-        <div class="surface-card" style="padding:12px;gap:8px;">
-          <strong style="font-size:0.84rem;">Parcel Recipient Details</strong>
-          <div class="grid-2">
-            <div class="field"><label>Recipient Name *</label><input id="parcel-name" value="${S.escapeHtml(parcelDraft.recipientName)}" placeholder="e.g. David Eze" /></div>
-            <div class="field"><label>Recipient Phone *</label><input id="parcel-phone" type="tel" value="${S.escapeHtml(parcelDraft.recipientPhone)}" placeholder="0814 222 9900" /></div>
-          </div>
-          <div class="field"><label>Optional Note</label><input id="parcel-note" value="${S.escapeHtml(parcelDraft.note)}" placeholder="e.g. Leave with porter at gate" /></div>
-        </div>
-      ` : ''}
-
-      <div class="route-summary-row">
-        <span>${dist.toFixed(2)} km • ${dur} min • <span style="color:var(--accent-bright);">${routeInfo?.source === 'OSRM' ? 'OSRM Road Route' : 'Campus Estimate'}</span></span>
-        <strong>${S.formatNgn(activeFare.total)}</strong>
-      </div>
-
-      <button type="button" id="btn-book-ride" class="btn btn-primary btn-lg btn-block">
-        ${selectedVehicle === 'PARCEL' ? `Send Parcel • ${S.formatNgn(activeFare.total)}` : `Book ${selectedVehicle === 'BIKE' ? 'Bike' : 'Keke'} • ${S.formatNgn(activeFare.total)}`}
-      </button>
-      `,
-      suggestHtml
-    );
-
-    bindSheetDrag('rider');
-
-    document.getElementById('btn-route-back-home').onclick = () => {
-      riderSheetMode = 'home';
-      sheetSnaps.rider = 'half';
-      renderRiderSheet(user, pickup, dropoff, null);
     };
+    sInput.oninput = updateInlineSearch;
+    sInput.onfocus = () => {
+      if (window.innerWidth < 860 && sheetSnaps.rider !== 'expanded') applySheetSnap('rider', 'expanded');
+      updateInlineSearch();
+    };
+    sClear.onclick = () => { sInput.value = ''; sClear.classList.add('hidden'); sBox.classList.add('hidden'); };
+    if (focusInlineSearch) {
+      focusInlineSearch = false;
+      setTimeout(() => sInput?.focus(), 120);
+    }
 
     panel.querySelectorAll('[data-suggest-loc]').forEach((chip) => {
       chip.onclick = () => {
@@ -1302,8 +1368,9 @@
     document.getElementById(`driver-tab-${tab}`)?.classList.add('active');
 
     if (tab === 'dispatch') {
-      M.create('driver', 'driver-map', state.lowBandwidth ? 'dark' : 'street');
-      syncLayerButtons('driver', state.lowBandwidth ? 'dark' : 'street');
+      const layer = getPreferredMapLayer();
+      M.create('driver', 'driver-map', layer);
+      syncLayerButtons('driver', layer);
       refreshDriverDispatch();
       M.invalidate('driver');
     } else if (tab === 'earnings') {
@@ -1784,9 +1851,31 @@
 
     // ----- Sub-page: Settings -----
     if (accountSubpage === 'settings') {
+      const activeLayer = getPreferredMapLayer();
       root.innerHTML = `
         <div class="acct-wrap">
           ${renderAccountSubHeader(rootId, 'Settings')}
+          <div class="surface-card" style="gap:10px;">
+            <div>
+              <strong style="font-size:0.9rem;">Map View</strong>
+              <p style="margin:2px 0 0;font-size:0.8rem;color:var(--text-muted);">Choose how the campus map looks on your home screen.</p>
+            </div>
+            <div class="map-style-grid" role="group" aria-label="Map style">
+              <button type="button" class="map-style-opt ${activeLayer === 'street' ? 'active' : ''}" data-set-map-layer="street">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+                <span>Street</span>
+              </button>
+              <button type="button" class="map-style-opt ${activeLayer === 'satellite' ? 'active' : ''}" data-set-map-layer="satellite">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+                <span>Satellite</span>
+              </button>
+              <button type="button" class="map-style-opt ${activeLayer === 'dark' ? 'active' : ''}" data-set-map-layer="dark">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+                <span>Dark</span>
+              </button>
+            </div>
+          </div>
+
           <div class="surface-card" style="gap:10px;">
             <div class="switch-row">
               <div><strong style="font-size:0.9rem;">Dark Mode</strong><p>Black &amp; purple dark mode or crisp light mode.</p></div>
@@ -1818,8 +1907,31 @@
         </div>
       `;
       bindBackHome();
+      root.querySelectorAll('[data-set-map-layer]').forEach((btn) => {
+        btn.onclick = () => {
+          const next = btn.dataset.setMapLayer;
+          state.mapLayer = next;
+          state.lowBandwidth = (next === 'dark');
+          save();
+          M.setLayer('rider', next);
+          M.setLayer('driver', next);
+          syncLayerButtons('driver', next);
+          toast(`Map view set to ${next.charAt(0).toUpperCase() + next.slice(1)}`);
+          renderAccountPanel(rootId, user);
+        };
+      });
       document.getElementById(`${rootId}-dark-toggle`).onclick = () => { applyTheme(state.theme === 'dark' ? 'light' : 'dark'); renderAccountPanel(rootId, user); };
-      document.getElementById(`${rootId}-lb-toggle`).onclick = () => { state.lowBandwidth = !state.lowBandwidth; save(); renderAccountPanel(rootId, user); };
+      document.getElementById(`${rootId}-lb-toggle`).onclick = () => {
+        state.lowBandwidth = !state.lowBandwidth;
+        if (state.lowBandwidth) state.mapLayer = 'dark';
+        else if (state.mapLayer === 'dark') state.mapLayer = 'street';
+        save();
+        const next = getPreferredMapLayer();
+        M.setLayer('rider', next);
+        M.setLayer('driver', next);
+        syncLayerButtons('driver', next);
+        renderAccountPanel(rootId, user);
+      };
       document.getElementById(`${rootId}-change-pwd`).onclick = () => openChangePasswordModal(user);
       document.getElementById(`${rootId}-logout`).onclick = logout;
       document.getElementById(`${rootId}-delete-acc`).onclick = () => openDeleteAccountModal(user);
@@ -2051,47 +2163,11 @@
   }
 
   function wireSearch() {
-    const input = document.getElementById('rider-map-search');
-    const clearBtn = document.getElementById('btn-clear-search');
-    const box = document.getElementById('rider-search-results');
-    if (!input || !box) return;
-
-    const update = () => {
-      const q = input.value.trim().toLowerCase();
-      clearBtn.classList.toggle('hidden', !q);
-      if (!q) { box.classList.add('hidden'); return; }
-      const hits = state.locations.filter((l) =>
-        l.name.toLowerCase().includes(q) || l.category.toLowerCase().includes(q) || (l.plusCode || '').toLowerCase().includes(q)
-      );
-      box.innerHTML = hits.map((l) => `
-        <div class="search-item" data-search-pick="${l.id}">
-          <div>
-            <strong>${S.escapeHtml(l.name)}</strong>
-            <small>${S.escapeHtml(l.category)} • ${l.status === 'VERIFIED' ? 'Verified' : 'Approximate'}</small>
-          </div>
-          <span class="badge ${l.status === 'VERIFIED' ? 'badge-purple' : 'badge-outline'}">${l.status === 'VERIFIED' ? 'PIN' : 'APPROX'}</span>
-        </div>
-      `).join('') || `<div class="search-item"><small>No campus landmarks match "${S.escapeHtml(q)}"</small></div>`;
-      box.classList.remove('hidden');
-      box.querySelectorAll('[data-search-pick]').forEach((row) => {
-        row.onclick = () => {
-          dropoffId = row.dataset.searchPick;
-          const loc = state.locations.find((x) => x.id === dropoffId);
-          if (loc) { input.value = loc.name; M.flyTo('rider', loc.lat, loc.lng, 17); }
-          box.classList.add('hidden');
-          clearBtn.classList.remove('hidden');
-          riderSheetMode = 'route';
-          if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half';
-          refreshRiderMapAndSheet();
-        };
-      });
-    };
-
-    input.oninput = update;
-    input.onfocus = update;
-    clearBtn.onclick = () => { input.value = ''; clearBtn.classList.add('hidden'); box.classList.add('hidden'); };
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.search-box')) box.classList.add('hidden');
+      if (!e.target.closest('.inline-search-box')) {
+        const inlineBox = document.getElementById('sheet-search-results');
+        if (inlineBox) inlineBox.classList.add('hidden');
+      }
     });
   }
 
@@ -2104,6 +2180,7 @@
     if (currentView === 'auth') { showView('welcome'); return true; }
     if (currentView === 'rider' && riderTab === 'ride' && riderSheetMode === 'route') {
       riderSheetMode = 'home';
+      focusInlineSearch = false;
       sheetSnaps.rider = 'half';
       refreshRiderMapAndSheet();
       return true;

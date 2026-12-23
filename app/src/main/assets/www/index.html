@@ -292,9 +292,6 @@
             <span>Account</span>
           </button>
         </div>
-        <button class="icon-btn nav-theme theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle theme">
-          <span class="theme-icon"></span>
-        </button>
       </nav>
 
       <main class="workspace-main">
@@ -303,31 +300,14 @@
           <div class="map-column">
             <div id="rider-map" class="leaflet-canvas"></div>
 
-            <!-- Floating top search & announcement strip -->
+            <!-- Clean floating top overlay (desktop popular chips only) -->
             <div class="map-overlay-top">
-              <div id="rider-announcement-bar" class="announcement-strip hidden"></div>
-              <div class="search-row">
-                <div class="search-box">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-                  <input id="rider-map-search" type="text" placeholder="Search Chapel, ICT, Hostels, Cafes..." autocomplete="off" />
-                  <button id="btn-clear-search" class="clear-btn hidden" aria-label="Clear search">&times;</button>
-                  <div id="rider-search-results" class="search-dropdown hidden"></div>
-                </div>
-                <button class="icon-btn map-fab theme-toggle-btn mobile-only" data-action="toggle-theme" aria-label="Toggle theme">
-                  <span class="theme-icon"></span>
-                </button>
-              </div>
-              <!-- Popular Campus Locations Bar -->
+              <!-- Popular Campus Locations Bar (desktop only) -->
               <div id="rider-popular-bar" class="chip-scroll" aria-label="Popular campus locations"></div>
             </div>
 
-            <!-- Floating Map Controls -->
-            <div class="map-overlay-controls">
-              <div class="layer-switcher" role="group" aria-label="Map layer">
-                <button class="layer-btn active" data-map-layer="street" data-map-target="rider">Street</button>
-                <button class="layer-btn" data-map-layer="satellite" data-map-target="rider">Satellite</button>
-                <button class="layer-btn" data-map-layer="dark" data-map-target="rider">Dark</button>
-              </div>
+            <!-- Floating Map Controls (map style moved to Settings) -->
+            <div class="map-overlay-controls controls-end">
               <div class="fab-stack">
                 <button class="icon-btn map-fab" id="btn-rider-fit" aria-label="Fit Bingham campus" title="Fit campus">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>

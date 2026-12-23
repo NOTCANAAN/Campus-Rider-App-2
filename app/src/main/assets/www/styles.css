@@ -851,6 +851,14 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
 }
 
+.map-top-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.map-top-actions > * { pointer-events: auto; }
 .search-row { display: flex; gap: 8px; align-items: center; }
 .search-box {
   position: relative;
@@ -963,6 +971,7 @@ a:hover { text-decoration: underline; }
   pointer-events: none;
   transition: bottom 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
+.map-overlay-controls.controls-end { justify-content: flex-end; }
 .map-workspace.sheet-dragging .map-overlay-controls { transition: none; }
 .map-overlay-controls > * { pointer-events: auto; }
 
@@ -985,6 +994,35 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
 }
 .layer-btn.active { background: var(--purple); color: var(--white); }
+
+.map-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.map-style-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 64px;
+  padding: 10px 6px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+.map-style-opt svg { width: 18px; height: 18px; }
+.map-style-opt:hover { border-color: var(--accent-bright); color: var(--text); }
+.map-style-opt.active {
+  border-color: var(--accent-bright);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
 
 .fab-stack { display: flex; flex-direction: column; gap: 8px; }
 .map-fab { box-shadow: var(--shadow); border-radius: 999px; }
@@ -1047,7 +1085,7 @@ a:hover { text-decoration: underline; }
   left: 0;
   right: 0;
   bottom: 0;
-  height: 84%;
+  height: 86%;
   transform: translateY(var(--sheet-translate, calc(100% - 112px)));
   transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
@@ -1194,197 +1232,6 @@ a:hover { text-decoration: underline; }
 }
 .suggest-chip svg { width: 12px; height: 12px; color: var(--accent-bright); flex-shrink: 0; }
 
-/* ==================== BOLT-INSPIRED HOME SHEET (BLACK/WHITE/PURPLE) ==================== */
-.bolt-promo-strip {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  touch-action: pan-x;
-  -webkit-overflow-scrolling: touch;
-  padding: 2px 0;
-}
-.bolt-promo-strip::-webkit-scrollbar { display: none; }
-.bolt-promo-card {
-  flex: 0 0 calc(100% - 22px);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 18px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(168, 85, 247, 0.30);
-}
-.bolt-promo-card.solo { flex: 1 0 100%; }
-.bolt-promo-icon {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  border-radius: 999px;
-  background: var(--purple);
-  color: var(--white);
-  display: grid;
-  place-items: center;
-}
-.bolt-promo-icon svg { width: 17px; height: 17px; }
-.bolt-promo-text { flex: 1; min-width: 0; }
-.bolt-promo-text strong {
-  display: block;
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bolt-promo-text small {
-  display: block;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bolt-promo-close {
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  border-radius: 999px;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 1.15rem;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-}
-.bolt-promo-close:active { background: var(--card-2); color: var(--text); }
-
-.bolt-home-heading {
-  margin: 4px 0 2px;
-  font-family: var(--font-display);
-  font-size: 1.48rem;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  color: var(--text);
-}
-
-.bolt-service-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-.bolt-service-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 4px;
-  padding: 12px 6px 10px;
-  border-radius: 18px;
-  border: 1.5px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  text-align: center;
-  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.1s ease;
-}
-.bolt-service-tile:active { transform: scale(0.97); }
-.bolt-service-tile.active {
-  border-color: var(--purple-bright);
-  background: var(--accent-soft);
-}
-.bolt-tile-badge {
-  position: absolute;
-  top: -5px;
-  left: -4px;
-  width: 22px;
-  height: 22px;
-  border-radius: 8px;
-  background: var(--purple);
-  color: var(--white);
-  display: grid;
-  place-items: center;
-  border: 2px solid var(--bg-elevated);
-}
-.bolt-tile-badge svg { width: 11px; height: 11px; }
-.bolt-tile-art {
-  width: 56px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 2px;
-}
-.bolt-tile-art svg { width: 52px; height: 42px; }
-.bolt-service-tile strong {
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.15;
-}
-.bolt-service-tile small {
-  font-size: 0.7rem;
-  color: var(--text-faint);
-  line-height: 1.15;
-}
-.bolt-service-tile.active small { color: var(--accent-ink); }
-
-/* Clean Bolt-style destination list below "Where to?" */
-.bolt-dest-list {
-  display: flex;
-  flex-direction: column;
-}
-.bolt-dest-row {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  width: 100%;
-  min-height: 58px;
-  padding: 10px 4px;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  transition: background-color 0.14s ease;
-}
-.bolt-dest-row:last-child { border-bottom: none; }
-.bolt-dest-row:active { background: var(--accent-soft); border-radius: 12px; }
-.bolt-dest-icon {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  border-radius: 12px;
-  background: var(--card-2);
-  color: var(--text-muted);
-  display: grid;
-  place-items: center;
-}
-.bolt-dest-row.active .bolt-dest-icon {
-  background: var(--accent-soft);
-  color: var(--accent-bright);
-}
-.bolt-dest-icon svg { width: 17px; height: 17px; }
-.bolt-dest-text { flex: 1; min-width: 0; }
-.bolt-dest-text strong {
-  display: block;
-  font-size: 0.94rem;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bolt-dest-text small {
-  display: block;
-  font-size: 0.78rem;
-  color: var(--text-faint);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .sheet-scroll-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -1397,7 +1244,359 @@ a:hover { text-decoration: underline; }
 .side-sheet.is-peek .sheet-scroll-body {
   overflow: hidden;
   pointer-events: none;
-  opacity: 0.25;
+  opacity: 0.15;
+}
+
+/* Home peek bar: only visible when the Rider Home sheet is dragged down to peek */
+.home-peek-bar {
+  display: none;
+}
+.side-sheet.is-peek.is-home .home-peek-bar {
+  display: flex;
+}
+.side-sheet.is-home .sheet-grab-area {
+  padding: 6px 16px 4px;
+}
+.side-sheet.is-home.is-peek .sheet-grab-area {
+  padding: 8px 16px 12px;
+}
+
+/* Bolt-inspired Rider Home Sheet (strict black, white & purple; no vehicle photos) */
+.bolt-promo-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  margin: 2px -16px 2px;
+  padding: 2px 16px 4px;
+}
+.bolt-promo-strip::-webkit-scrollbar { display: none; }
+.bolt-promo-card {
+  flex: 0 0 84%;
+  min-width: 248px;
+  max-width: 340px;
+  scroll-snap-align: start;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 13px;
+  border-radius: 18px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(168, 85, 247, 0.28);
+  position: relative;
+}
+.bolt-promo-card.secondary {
+  background: var(--card);
+  border-color: var(--border);
+}
+.bolt-promo-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--purple);
+  color: var(--white);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 6px 16px rgba(124, 58, 237, 0.28);
+}
+.bolt-promo-icon.invert {
+  background: var(--card-2);
+  color: var(--accent-bright);
+  box-shadow: none;
+  border: 1px solid var(--border);
+}
+.bolt-promo-icon svg { width: 18px; height: 18px; }
+.bolt-promo-copy {
+  flex: 1;
+  min-width: 0;
+}
+.bolt-promo-copy strong {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bolt-promo-copy span {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.3;
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bolt-promo-dismiss {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  margin: -4px -4px 0 0;
+}
+.bolt-promo-dismiss:hover {
+  background: rgba(124, 58, 237, 0.14);
+  color: var(--text);
+}
+
+.bolt-home-heading {
+  margin: 4px 0 2px;
+  font-family: var(--font-display);
+  font-size: 1.48rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.14;
+  color: var(--text);
+}
+
+.bolt-service-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.bolt-service-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 92px;
+  padding: 14px 8px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  text-align: center;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.1s ease;
+}
+.bolt-service-tile:hover {
+  border-color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+.bolt-service-tile:active { transform: scale(0.97); }
+.bolt-tile-badge {
+  position: absolute;
+  top: -6px;
+  left: -4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--purple);
+  color: var(--white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.35);
+}
+.bolt-tile-badge svg { width: 11px; height: 11px; }
+.bolt-tile-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(168, 85, 247, 0.22);
+}
+.bolt-tile-icon svg { width: 22px; height: 22px; }
+.bolt-service-tile strong {
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+.bolt-service-tile small {
+  font-size: 0.7rem;
+  color: var(--text-faint);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.bolt-where-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--card-2);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.16s ease, transform 0.1s ease;
+}
+.bolt-where-btn:hover { border-color: var(--accent-bright); }
+.bolt-where-btn:active { transform: scale(0.99); }
+.bolt-where-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.bolt-where-left svg { width: 18px; height: 18px; color: var(--accent-bright); flex-shrink: 0; }
+.bolt-where-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.bolt-where-pill svg { width: 13px; height: 13px; color: var(--accent-bright); }
+
+.bolt-dest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bolt-dest-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background-color 0.14s ease, transform 0.1s ease;
+}
+.bolt-dest-row:hover,
+.bolt-dest-row:active {
+  background: var(--accent-soft);
+}
+.bolt-dest-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.bolt-dest-icon svg { width: 17px; height: 17px; }
+.bolt-dest-text {
+  flex: 1;
+  min-width: 0;
+}
+.bolt-dest-text strong {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bolt-dest-text small {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-faint);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Route Mode header & inline destination search inside the bottom sheet */
+.route-mode-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.route-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  flex-shrink: 0;
+}
+.route-back-btn:hover { border-color: var(--accent-bright); }
+.route-back-btn svg { width: 17px; height: 17px; }
+.route-mode-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.inline-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.inline-search-box:focus-within {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.inline-search-box svg { width: 16px; height: 16px; color: var(--accent-bright); flex-shrink: 0; }
+.inline-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.inline-search-box .search-dropdown {
+  max-height: 220px;
+}
+
+@media (min-width: 860px) {
+  .side-sheet.is-home .bolt-promo-card {
+    flex: 0 0 90%;
+  }
 }
 
 .route-card {
@@ -2206,8 +2405,11 @@ tr:last-child td { border-bottom: none; }
     border-radius: 0;
     box-shadow: none;
   }
-  .sheet-grab-area,
+  .sheet-drag-handle-zone,
+  .home-peek-bar,
+  .side-sheet.is-home .sheet-grab-area,
   .sheet-suggest-row { display: none; }
+  .sheet-grab-area { padding: 14px 18px 4px; }
   .side-sheet.is-peek .sheet-scroll-body {
     overflow-y: auto;
     pointer-events: auto;

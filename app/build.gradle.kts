@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.campusrider.bxkrvn"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "4.0"
+    versionCode = 3
+    versionName = "3.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
