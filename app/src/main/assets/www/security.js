@@ -1,12 +1,17 @@
 /* =====================================================================
    Campus Rider — Security, Formatting & Helper Utilities
-   Deterministic SHA-256 hashing works across file://, appassets, & https://
+   Salted & stretched SHA-256 hashing (works offline across file://, WebView & https://)
+   CSPRNG tokens, URL safety checks & user sanitization
    ===================================================================== */
 
 window.CRSecurity = (() => {
   'use strict';
 
-  // Pure JS SHA-256 (compact, synchronous, works everywhere without subtleCrypto HTTPS limit)
+  const HASH_PREFIX = 's2';
+  const DEFAULT_ROUNDS = 1200;
+  const LEGACY_SALT = 'bhu-cr-v1';
+
+  // Pure JS SHA-256 (synchronous, deterministic across WebView & Node)
   function sha256(ascii) {
     function rightRotate(value, amount) {
       return (value >>> amount) | (value << (32 - amount));
@@ -68,8 +73,73 @@ window.CRSecurity = (() => {
     return result;
   }
 
-  function hashPassword(password, salt = 'bhu-cr-v1') {
-    return sha256(`${salt}::${String(password || '')}`);
+  function randomHex(byteLen = 16) {
+    const bytes = new Uint8Array(byteLen);
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < byteLen; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function constantTimeEquals(a, b) {
+    const s1 = String(a || '');
+    const s2 = String(b || '');
+    if (s1.length !== s2.length) return false;
+    let diff = 0;
+    for (let i = 0; i < s1.length; i++) diff |= s1.charCodeAt(i) ^ s2.charCodeAt(i);
+    return diff === 0;
+  }
+
+  function stretchDigest(salt, password, rounds) {
+    let acc = sha256(`${salt}::${String(password || '')}`);
+    for (let i = 1; i < rounds; i++) {
+      acc = sha256(`${salt}:${i}:${acc}`);
+    }
+    return acc;
+  }
+
+  // Salted & stretched hash: s2$<salt>$<rounds>$<hex>
+  function hashPassword(password, salt = null, rounds = DEFAULT_ROUNDS) {
+    const useSalt = salt || randomHex(12);
+    const safeRounds = Math.max(100, Math.min(5000, Number(rounds) || DEFAULT_ROUNDS));
+    const digest = stretchDigest(useSalt, password, safeRounds);
+    return `${HASH_PREFIX}$${useSalt}$${safeRounds}$${digest}`;
+  }
+
+  // Supports both new s2$ salted hashes and legacy bhu-cr-v1 hashes (for zero-break migration)
+  function verifyPassword(password, storedHash) {
+    if (!storedHash || typeof storedHash !== 'string') return false;
+    const raw = String(password || '');
+    if (storedHash.startsWith(`${HASH_PREFIX}$`)) {
+      const parts = storedHash.split('$');
+      if (parts.length !== 4) return false;
+      const salt = parts[1];
+      const rounds = parseInt(parts[2], 10);
+      const expected = parts[3];
+      if (!salt || !rounds || !expected) return false;
+      const actual = stretchDigest(salt, raw, rounds);
+      return constantTimeEquals(actual, expected);
+    }
+    // Legacy compatibility fallback
+    const legacy = sha256(`${LEGACY_SALT}::${raw}`);
+    return constantTimeEquals(legacy, storedHash);
+  }
+
+  function needsRehash(storedHash) {
+    return typeof storedHash !== 'string' || !storedHash.startsWith(`${HASH_PREFIX}$`);
+  }
+
+  // Strips credentials & secret fields before displaying or logging user objects
+  function sanitizeUser(user) {
+    if (!user || typeof user !== 'object') return null;
+    const clone = { ...user };
+    delete clone.passwordHash;
+    delete clone.tempPassword;
+    delete clone.password;
+    delete clone.resetToken;
+    return clone;
   }
 
   function escapeHtml(value) {
@@ -79,6 +149,24 @@ window.CRSecurity = (() => {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function safeUrl(raw, allowedSchemes = ['https:', 'http:', 'tel:', 'mailto:', 'sms:']) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (s.startsWith('#') || s.startsWith('/')) return s;
+    const colon = s.indexOf(':');
+    if (colon === -1) return s;
+    const scheme = s.slice(0, colon + 1).toLowerCase();
+    return allowedSchemes.includes(scheme) ? s : '';
+  }
+
+  function safeImageSrc(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^data:image\/(png|jpe?g|webp|gif|svg\+xml);/i.test(s)) return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    return '';
   }
 
   function normalizePhone(raw) {
@@ -95,38 +183,52 @@ window.CRSecurity = (() => {
     return p || String(phone || '');
   }
 
+  function secureRandIndex(max) {
+    const bytes = new Uint32Array(1);
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      crypto.getRandomValues(bytes);
+      return bytes[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  }
+
   function generateTempPassword() {
     const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const lower = 'abcdefghijkmnopqrstuvwxyz';
     const nums = '23456789';
     const syms = '@#$%*';
-    const pick = (pool) => pool[Math.floor(Math.random() * pool.length)];
+    const pick = (pool) => pool[secureRandIndex(pool.length)];
     const arr = [
       pick(upper), pick(upper),
       pick(lower), pick(lower), pick(lower),
       pick(nums), pick(nums),
       pick(syms),
-      pick(lower), pick(nums)
+      pick(lower), pick(nums),
+      pick(upper), pick(nums)
     ];
     for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = secureRandIndex(i + 1);
       [arr[i], arr[j]] = [arr[j], arr[i]];
     }
     return arr.join('');
   }
 
   function generatePin() {
-    return String(Math.floor(1000 + Math.random() * 9000));
+    return String(1000 + secureRandIndex(9000));
+  }
+
+  function generateToken(prefix = 'tok') {
+    return `${prefix}_${randomHex(10)}`;
   }
 
   function generateInviteCode(name) {
     const prefix = String(name || 'BHU').replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase().padEnd(3, 'X');
-    const num = Math.floor(100 + Math.random() * 899);
+    const num = 100 + secureRandIndex(900);
     return `CR-${prefix}-${num}`;
   }
 
   function uid(prefix = 'id') {
-    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    return `${prefix}_${Date.now().toString(36)}_${randomHex(4)}`;
   }
 
   function formatNgn(amount) {
@@ -203,11 +305,17 @@ window.CRSecurity = (() => {
 
   return {
     hashPassword,
+    verifyPassword,
+    needsRehash,
+    sanitizeUser,
     escapeHtml,
+    safeUrl,
+    safeImageSrc,
     normalizePhone,
     formatPhone,
     generateTempPassword,
     generatePin,
+    generateToken,
     generateInviteCode,
     uid,
     formatNgn,

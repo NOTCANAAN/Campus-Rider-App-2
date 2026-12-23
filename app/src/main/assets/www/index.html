@@ -240,12 +240,23 @@
                     <label for="auth-vehicle">Vehicle Type</label>
                     <select id="auth-vehicle">
                       <option value="KEKE">Keke Napep</option>
-                      <option value="BIKE">Okada / Bike</option>
+                      <option value="BIKE">Motorcycle / Bike</option>
+                      <option value="CAR">Car</option>
                     </select>
                   </div>
                   <div class="field">
                     <label for="auth-plate">Plate / Reg No.</label>
                     <input id="auth-plate" type="text" placeholder="BHU-K-104" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="auth-vehicle-model">Model <span class="opt">(Optional)</span></label>
+                    <input id="auth-vehicle-model" type="text" placeholder="e.g. Bajaj RE" />
+                  </div>
+                  <div class="field">
+                    <label for="auth-vehicle-color">Colour <span class="opt">(Optional)</span></label>
+                    <input id="auth-vehicle-color" type="text" placeholder="e.g. Black" />
                   </div>
                 </div>
               </div>
@@ -306,8 +317,14 @@
               <div id="rider-popular-bar" class="chip-scroll" aria-label="Popular campus locations"></div>
             </div>
 
-            <!-- Floating Map Controls (map style moved to Settings) -->
-            <div class="map-overlay-controls controls-end">
+            <!-- Floating Map Controls (compact Safety pill + map buttons) -->
+            <div class="map-overlay-controls">
+              <div class="map-left-pills">
+                <button type="button" class="map-pill-btn safety-pill" id="btn-rider-safety" aria-label="Open Safety Centre">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3 5 6v6c0 4.6 3 8.1 7 9 4-.9 7-4.4 7-9V6l-7-3Z"/></svg>
+                  <span>Safety</span>
+                </button>
+              </div>
               <div class="fab-stack">
                 <button class="icon-btn map-fab" id="btn-rider-fit" aria-label="Fit Bingham campus" title="Fit campus">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
@@ -350,21 +367,30 @@
 
     <!-- ======================= DRIVER VIEW ======================= -->
     <section id="view-driver" class="view workspace-view" aria-label="Driver Mode">
-      <nav class="app-nav" aria-label="Driver navigation">
+      <nav class="app-nav driver-nav-5" aria-label="Driver navigation">
         <div class="nav-brand">
           <span class="brand-mark"></span>
           <span>Driver Mode</span>
         </div>
         <div class="nav-items">
-          <button class="nav-item active" data-driver-tab="dispatch">
+          <button class="nav-item active" data-driver-tab="home">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
-            <span>Dispatch</span>
+            <span>Home</span>
+          </button>
+          <button class="nav-item" data-driver-tab="rides">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+            <span>Rides</span>
           </button>
           <button class="nav-item" data-driver-tab="earnings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             <span>Earnings</span>
           </button>
-          <button class="nav-item" data-driver-tab="account">
+          <button class="nav-item nav-with-badge" data-driver-tab="notifications">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span id="driver-notif-badge" class="nav-unread-dot hidden">0</span>
+            <span>Alerts</span>
+          </button>
+          <button class="nav-item" data-driver-tab="profile">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
             <span>Account</span>
           </button>
@@ -375,8 +401,8 @@
       </nav>
 
       <main class="workspace-main">
-        <!-- Tab 1: Full-screen Dispatch Map -->
-        <div id="driver-tab-dispatch" class="tab-panel active map-workspace">
+        <!-- Tab 1: Home / Live Dispatch Map -->
+        <div id="driver-tab-home" class="tab-panel active map-workspace">
           <div class="map-column">
             <div id="driver-map" class="leaflet-canvas"></div>
             <div class="map-overlay-top">
@@ -384,7 +410,7 @@
               <div class="dispatch-status-bar">
                 <button id="btn-driver-online-toggle" class="online-toggle" aria-pressed="false">
                   <span class="toggle-dot"></span>
-                  <span id="driver-online-label">Go Online</span>
+                  <span id="driver-online-label">Offline</span>
                 </button>
                 <div class="driver-pill-stat" id="driver-quick-earnings">₦0 today</div>
                 <button class="icon-btn map-fab theme-toggle-btn mobile-only" data-action="toggle-theme" aria-label="Toggle theme">
@@ -392,15 +418,13 @@
                 </button>
               </div>
             </div>
-            <div class="map-overlay-controls">
-              <div class="layer-switcher" role="group" aria-label="Map layer">
-                <button class="layer-btn active" data-map-layer="street" data-map-target="driver">Street</button>
-                <button class="layer-btn" data-map-layer="satellite" data-map-target="driver">Satellite</button>
-                <button class="layer-btn" data-map-layer="dark" data-map-target="driver">Dark</button>
-              </div>
+            <div class="map-overlay-controls controls-end">
               <div class="fab-stack">
                 <button class="icon-btn map-fab" id="btn-driver-fit" aria-label="Fit campus">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                </button>
+                <button class="icon-btn map-fab" id="btn-driver-locate" aria-label="Update my GPS">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
                 </button>
               </div>
             </div>
@@ -409,13 +433,23 @@
           <aside class="side-sheet" id="driver-dispatch-panel"></aside>
         </div>
 
-        <!-- Tab 2: Earnings -->
+        <!-- Tab 2: Active Ride & History -->
+        <div id="driver-tab-rides" class="tab-panel page-panel">
+          <div id="driver-rides-root"></div>
+        </div>
+
+        <!-- Tab 3: Earnings & Wallet -->
         <div id="driver-tab-earnings" class="tab-panel page-panel">
           <div id="driver-earnings-root"></div>
         </div>
 
-        <!-- Tab 3: Account & Settings -->
-        <div id="driver-tab-account" class="tab-panel page-panel">
+        <!-- Tab 4: Notifications -->
+        <div id="driver-tab-notifications" class="tab-panel page-panel">
+          <div id="driver-notifications-root"></div>
+        </div>
+
+        <!-- Tab 5: Profile, Vehicle, Docs, SOS & Support -->
+        <div id="driver-tab-profile" class="tab-panel page-panel">
           <div id="driver-account-root"></div>
         </div>
       </main>
@@ -453,10 +487,10 @@
             </div>
           </div>
           <div class="admin-topbar-right">
+            <span id="admin-role-chip" class="badge badge-purple">Main Admin</span>
             <button class="icon-btn theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle theme">
               <span class="theme-icon"></span>
             </button>
-            <button class="btn btn-secondary btn-sm" id="btn-admin-logout-top">Sign Out</button>
           </div>
         </header>
 
@@ -468,8 +502,12 @@
   <!-- Leaflet 1.9.4 JS -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="security.js"></script>
+  <script src="rbac.js"></script>
   <script src="data.js"></script>
   <script src="map.js"></script>
+  <script src="safety.js"></script>
+  <script src="driver.js"></script>
+  <script src="admin_ops.js"></script>
   <script src="admin.js"></script>
   <script src="app.js"></script>
 </body>

@@ -1,6 +1,7 @@
 /* =====================================================================
    Campus Rider — Leaflet + OpenStreetMap + OSRM Real Routing Controller
    Layers: Street (OSM), Satellite (Esri World Imagery), Dark (Carto)
+   Supports crisp SVG vehicle markers (BIKE, KEKE, CAR) & privacy-safe discovery
    ===================================================================== */
 
 window.CRMap = (() => {
@@ -118,6 +119,17 @@ window.CRMap = (() => {
     return map[category] || '•';
   }
 
+  function vehicleMarkerSvg(type) {
+    if (type === 'BIKE') {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3"/><circle cx="18.5" cy="17.5" r="3"/><path d="M5.5 17.5 10 10h5l3.5 7.5M10 10 8 7h4M15 10l-1-3h3"/></svg>`;
+    }
+    if (type === 'CAR') {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16l2-6h10l2 6M4 16h16v3H4z"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/></svg>`;
+    }
+    // KEKE tricycle
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="17.5" r="2.2"/><circle cx="17.5" cy="17.5" r="2.2"/><path d="M8.7 17.5h6.6M4 14.5l1.5-6h9l3.5 4 2 2M10 8.5v6"/></svg>`;
+  }
+
   function makeIcon(html, className, size = 28) {
     return L.divIcon({
       className: '',
@@ -194,16 +206,48 @@ window.CRMap = (() => {
     });
   }
 
-  function renderDrivers(key, drivers) {
+  function renderDrivers(key, drivers, options = {}) {
     const inst = instances[key];
     if (!inst) return;
     inst.driversLayer.clearLayers();
-    drivers.filter((d) => d.isOnline && d.lat && d.lng).forEach((d) => {
-      const symbol = d.vehicleType === 'BIKE' ? 'BK' : 'KK';
-      const icon = makeIcon(symbol, 'driver-pin', 30);
-      L.marker([d.lat, d.lng], { icon })
-        .bindPopup(`<strong>${S.escapeHtml(d.name)}</strong><div style="font-size:0.74rem;color:#DDD6FE;">${S.escapeHtml(d.vehicleType || 'KEKE')} • ${S.escapeHtml(d.plateNumber || 'Online')}</div>`)
-        .addTo(inst.driversLayer);
+
+    const {
+      filterVehicle = 'ALL',
+      busyDriverIds = new Set(),
+      adminMode = false,
+      privacyRound = true,
+      onlyDriverId = null,
+      onSelectDriver = null
+    } = options;
+
+    (drivers || []).forEach((d) => {
+      if (onlyDriverId && d.id !== onlyDriverId) return;
+      if (!onlyDriverId && !adminMode && !D.isDriverAvailable(d, busyDriverIds)) return;
+      if (adminMode && (!d.isOnline || typeof d.lat !== 'number' || typeof d.lng !== 'number')) return;
+      if (!onlyDriverId && typeof d.lat !== 'number' || typeof d.lng !== 'number') return;
+      if (filterVehicle && filterVehicle !== 'ALL' && d.vehicleType !== filterVehicle) return;
+
+      const vType = d.vehicleType === 'BIKE' ? 'BIKE' : d.vehicleType === 'CAR' ? 'CAR' : 'KEKE';
+      const isBusy = busyDriverIds.has(d.id);
+      const cls = `driver-pin veh-${vType.toLowerCase()}${isBusy && !onlyDriverId ? ' is-busy' : ''}`;
+      const icon = L.divIcon({
+        className: '',
+        html: `<div class="cr-marker ${cls}" style="width:36px;height:36px;">${vehicleMarkerSvg(vType)}<span class="drv-dot"></span></div>`,
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
+        popupAnchor: [0, -20]
+      });
+
+      const lat = privacyRound && !onlyDriverId && !adminMode ? D.roundCoordForDiscovery(d.lat) : d.lat;
+      const lng = privacyRound && !onlyDriverId && !adminMode ? D.roundCoordForDiscovery(d.lng) : d.lng;
+
+      const marker = L.marker([lat, lng], { icon });
+      if (onSelectDriver) {
+        marker.on('click', () => onSelectDriver(d.id));
+      } else {
+        marker.bindPopup(`<strong>${S.escapeHtml(d.name)}</strong><div style="font-size:0.74rem;color:#DDD6FE;">${S.escapeHtml(vType)} • ${S.escapeHtml(d.plateNumber || 'Online')}${isBusy ? ' • On Trip' : ' • Available'}</div>`);
+      }
+      marker.addTo(inst.driversLayer);
     });
   }
 
@@ -231,10 +275,6 @@ window.CRMap = (() => {
     inst.routeLayer.clearLayers();
   }
 
-  /**
-   * Draws real OSRM driving route with graceful fallback to straight-line campus path.
-   * Returns { distanceKm, durationMin, source: 'OSRM' | 'APPROX' }
-   */
   async function drawRoute(key, startLoc, endLoc, vehicleType = 'KEKE') {
     const inst = instances[key];
     if (!inst || !startLoc || !endLoc) return null;
@@ -267,7 +307,6 @@ window.CRMap = (() => {
       if (inst.routeAbort === controller) inst.routeAbort = null;
     }
 
-    // Glowing halo + crisp purple route line
     L.polyline(coords, {
       color: '#A855F7',
       weight: 10,
@@ -287,7 +326,7 @@ window.CRMap = (() => {
 
     inst.map.fitBounds(line.getBounds(), { padding: [52, 52], maxZoom: 17 });
 
-    const speedKmPerHr = vehicleType === 'BIKE' ? 24 : vehicleType === 'PARCEL' ? 20 : 18;
+    const speedKmPerHr = vehicleType === 'CAR' ? 28 : vehicleType === 'BIKE' ? 24 : vehicleType === 'PARCEL' ? 20 : 18;
     const durationMin = Math.max(2, Math.round((distanceKm / speedKmPerHr) * 60) + 1);
     return {
       distanceKm: Math.max(0.2, Number(distanceKm.toFixed(2))),

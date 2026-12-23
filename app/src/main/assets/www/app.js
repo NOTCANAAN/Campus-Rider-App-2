@@ -6,8 +6,11 @@
 (() => {
   'use strict';
   const S = window.CRSecurity;
+  const RBAC = window.CRRBAC;
   const D = window.CRData;
   const M = window.CRMap;
+  const Safety = window.CRSafety;
+  const Driver = window.CRDriver;
   const A = window.CRAdmin;
 
   const STORAGE_KEY = 'campus_rider_bhu_v1';
@@ -17,13 +20,15 @@
   let authRole = 'RIDER';
   let authMode = 'login';
   let riderTab = 'ride';
-  let driverTab = 'dispatch';
+  let driverTab = 'home';
   let accountSubpage = 'home';
   let historyFilter = 'ALL';
   let pickupId = 'loc_portfolio';
   let dropoffId = 'loc_ict';
   let selectedVehicle = 'KEKE';
   let riderSheetMode = 'home';
+  let activeRouteField = null; // null | 'pickup' | 'dropoff'
+  let routeSearchQuery = '';
   let focusInlineSearch = false;
   let routeInfo = null;
   let welcomeSlide = 0;
@@ -80,7 +85,12 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.locations)) {
-          ensureSeededAdmin(parsed);
+          const prevVersion = Number(parsed.version || 0);
+          const prevReset = !!parsed.freshResetV4;
+          D.migrateState(parsed);
+          if (prevVersion < 4 || !prevReset) {
+            writePersistedRaw(JSON.stringify(parsed));
+          }
           return parsed;
         }
       }
@@ -88,6 +98,64 @@
     const initial = D.createInitialState();
     writePersistedRaw(JSON.stringify(initial));
     return initial;
+  }
+
+  function pushNotification(userId, role, type, title, body, refId = '') {
+    if (!Array.isArray(state.notifications)) state.notifications = [];
+    state.notifications.unshift({
+      id: S.uid('ntf'),
+      userId,
+      role,
+      type,
+      title,
+      body,
+      refId,
+      read: false,
+      createdAt: Date.now()
+    });
+    if (state.notifications.length > 250) state.notifications.length = 250;
+  }
+
+  function makeSharedCtx() {
+    return {
+      state,
+      currentUser: getUser,
+      saveState: save,
+      audit: logAudit,
+      toast,
+      openModal,
+      closeModal,
+      pushNotification,
+      buildSheetFrame,
+      bindSheetDrag,
+      switchDriverTab,
+      logout,
+      toggleTheme: () => applyTheme(state.theme === 'dark' ? 'light' : 'dark'),
+      acctIcon,
+      renderAvatarInner,
+      getPreferredMapLayer,
+      setMapLayer: (next) => {
+        state.mapLayer = next;
+        state.lowBandwidth = (next === 'dark');
+        save();
+        M.setLayer('rider', next);
+        M.setLayer('driver', next);
+        syncLayerButtons('driver', next);
+        toast(`Map view set to ${next.charAt(0).toUpperCase() + next.slice(1)}`);
+      },
+      toggleLowBandwidth: () => {
+        state.lowBandwidth = !state.lowBandwidth;
+        if (state.lowBandwidth) state.mapLayer = 'dark';
+        else if (state.mapLayer === 'dark') state.mapLayer = 'street';
+        save();
+        const next = getPreferredMapLayer();
+        M.setLayer('rider', next);
+        M.setLayer('driver', next);
+        syncLayerButtons('driver', next);
+      },
+      openChangePasswordModal,
+      openDeleteAccountModal
+    };
   }
 
   function save() {
@@ -104,15 +172,7 @@
   }
 
   function logAudit(action, detail) {
-    const actor = getUser();
-    state.auditLogs.unshift({
-      id: S.uid('aud'),
-      actor: actor ? actor.name : 'System',
-      action,
-      detail,
-      createdAt: Date.now()
-    });
-    if (state.auditLogs.length > 200) state.auditLogs.length = 200;
+    RBAC.appendAudit(state, getUser(), action, detail);
   }
 
   function toast(msg, variant = 'purple') {
@@ -260,8 +320,8 @@
         return S.normalizePhone(u.phone) === phone;
       });
       const pwdMatches = user && (
-        user.passwordHash === S.hashPassword(rawPassword) ||
-        user.passwordHash === S.hashPassword(trimmedPassword)
+        S.verifyPassword(rawPassword, user.passwordHash) ||
+        S.verifyPassword(trimmedPassword, user.passwordHash)
       );
       if (!user || !pwdMatches) {
         return showAuthError('Invalid phone/email or password. Check caps/spaces and try again.');
@@ -269,10 +329,16 @@
       if (user.status === 'SUSPENDED') {
         return showAuthError('This account has been suspended. Please contact Campus Admin.');
       }
+      // Transparently upgrade legacy password hashes to salted s2$ format
+      if (S.needsRehash(user.passwordHash)) {
+        user.passwordHash = S.hashPassword(pwdMatches ? (S.verifyPassword(rawPassword, user.passwordHash) ? rawPassword : trimmedPassword) : rawPassword);
+      }
       state.currentUserId = user.id;
+      if (RBAC.isAdmin(user)) logAudit('ADMIN_LOGIN', `${RBAC.roleLabel(user)} ${user.name} signed in.`);
       save();
       toast(`Welcome back, ${user.name}!`);
       routeByRole(user);
+      if (user.mustChangePassword) promptForcedPasswordChange(user);
     } else {
       if (!phone || phone.length < 10) {
         return showAuthError('Please enter a valid Nigerian phone number (e.g. 0803 123 4567).');
@@ -287,6 +353,8 @@
       const matric = document.getElementById('auth-matric').value.trim();
       const vehicleType = document.getElementById('auth-vehicle').value;
       const plateNumber = document.getElementById('auth-plate').value.trim();
+      const vehicleModel = (document.getElementById('auth-vehicle-model')?.value || '').trim();
+      const vehicleColor = (document.getElementById('auth-vehicle-color')?.value || '').trim();
 
       if (name.length < 2) return showAuthError('Please enter your full name.');
       if (state.users.some((u) => S.normalizePhone(u.phone) === phone)) {
@@ -300,9 +368,11 @@
         email,
         university,
         matric: authRole === 'RIDER' ? matric : plateNumber,
+        driverId: authRole === 'DRIVER' ? `DRV-${S.uid('').slice(-4).toUpperCase()}` : undefined,
         role: authRole,
         status: 'ACTIVE',
         passwordHash: S.hashPassword(password),
+        mustChangePassword: false,
         idStatus: authRole === 'RIDER' ? 'NONE' : 'APPROVED',
         idImage: '',
         avatarImage: '',
@@ -310,13 +380,16 @@
         savedHomeId: 'loc_new_boys',
         savedFacultyId: 'loc_ict',
         paymentPref: 'Cash',
-        pinEnabled: authRole === 'RIDER',
+        pinEnabled: true,
         boardingPin: S.generatePin(),
         emergencyName: '',
         emergencyPhone: '',
         inviteCode: S.generateInviteCode(name),
         vehicleType: authRole === 'DRIVER' ? vehicleType : undefined,
+        vehicleModel: authRole === 'DRIVER' ? (vehicleModel || (vehicleType === 'CAR' ? 'Sedan' : vehicleType === 'BIKE' ? 'Motorcycle' : 'Bajaj RE')) : undefined,
+        vehicleColor: authRole === 'DRIVER' ? (vehicleColor || 'Black') : undefined,
         plateNumber: authRole === 'DRIVER' ? (plateNumber || 'PENDING') : undefined,
+        docStatus: authRole === 'DRIVER' ? 'UNSUBMITTED' : undefined,
         driverVerified: false,
         driverFlagged: false,
         isOnline: false,
@@ -334,9 +407,34 @@
     }
   }
 
+  function promptForcedPasswordChange(user) {
+    openModal(`
+      <h3>Update Temporary Password</h3>
+      <p style="font-size:0.84rem;color:var(--text-muted);margin:0;">For security, please set a new personal password before continuing.</p>
+      <form id="forced-pwd-form" class="form-stack">
+        <div class="field"><label>New Password (min 8 characters)</label><input id="fp-new" type="password" minlength="8" required /></div>
+        <div class="field"><label>Confirm New Password</label><input id="fp-confirm" type="password" minlength="8" required /></div>
+        <button type="submit" class="btn btn-primary btn-sm">Save New Password</button>
+      </form>
+    `);
+    document.getElementById('forced-pwd-form').onsubmit = (e) => {
+      e.preventDefault();
+      const np = document.getElementById('fp-new').value;
+      const cf = document.getElementById('fp-confirm').value;
+      if (np.length < 8) return toast('Password must be at least 8 characters.');
+      if (np !== cf) return toast('Passwords do not match.');
+      user.passwordHash = S.hashPassword(np);
+      user.mustChangePassword = false;
+      logAudit('PASSWORD_CHANGED', `${user.name} updated temporary password.`);
+      save();
+      closeModal();
+      toast('Password updated securely!');
+    };
+  }
+
   function routeByRole(user) {
     if (!user) return showView('welcome');
-    if (user.role === 'ADMIN') showView('admin');
+    if (RBAC.isAdmin(user)) showView('admin');
     else if (user.role === 'DRIVER') showView('driver');
     else showView('rider');
   }
@@ -345,6 +443,8 @@
     state.currentUserId = null;
     accountSubpage = 'home';
     riderSheetMode = 'home';
+    activeRouteField = null;
+    routeSearchQuery = '';
     focusInlineSearch = false;
     save();
     M.destroy('rider');
@@ -364,8 +464,9 @@
     const raw = f.baseFare + distKm * f.perKm + durMin * f.perMin;
     let total = Math.max(f.minFare, Math.round(raw / 10) * 10);
     if (f.promoPct > 0) total = Math.max(f.minFare, Math.round((total * (100 - f.promoPct)) / 100 / 10) * 10);
-    const commission = Math.round((total * f.commissionPct) / 100);
-    return { total, commission, driverEarn: total - commission, promoPct: f.promoPct, promoLabel: f.promoLabel };
+    const pct = Number(f.commissionPct ?? state.platformSettings?.commissionPct ?? 15);
+    const split = D.computeCommission(total, pct);
+    return { total: split.fareNgn, commission: split.commissionNgn, commissionPct: split.commissionPct, driverEarn: split.driverEarnNgn, promoPct: f.promoPct, promoLabel: f.promoLabel };
   }
 
   function renderAnnouncementStrip(barId, role) {
@@ -441,7 +542,7 @@
     sheetSnaps[kind] = snap;
     const workspace = panel.closest('.map-workspace');
     if (window.innerWidth >= 860) {
-      panel.classList.remove('is-peek');
+      panel.classList.remove('is-peek', 'is-half', 'is-expanded');
       panel.style.removeProperty('--sheet-translate');
       if (workspace) workspace.style.removeProperty('--sheet-visible');
       return;
@@ -452,6 +553,8 @@
     panel.style.setProperty('--sheet-translate', `${translate}px`);
     if (workspace) workspace.style.setProperty('--sheet-visible', `${visible}px`);
     panel.classList.toggle('is-peek', snap === 'peek');
+    panel.classList.toggle('is-half', snap === 'half');
+    panel.classList.toggle('is-expanded', snap === 'expanded');
   }
 
   function cycleSheetSnap(kind) {
@@ -462,12 +565,16 @@
   function bindSheetDrag(kind) {
     const panel = document.getElementById(kind === 'driver' ? 'driver-dispatch-panel' : 'rider-booking-panel');
     if (!panel) return;
-    const handleZone = panel.querySelector('.sheet-drag-handle-zone');
-    const bar = panel.querySelector('.where-to-bar');
+    if (panel.dataset.dragBound === '1') {
+      applySheetSnap(kind, sheetSnaps[kind]);
+      return;
+    }
+    panel.dataset.dragBound = '1';
     const workspace = panel.closest('.map-workspace');
     if (!workspace) return;
 
-    let activePointerId = null;
+    let activeMode = null; // 'touch' | 'mouse'
+    let startX = 0;
     let startY = 0;
     let startTranslate = 0;
     let currentTranslate = 0;
@@ -475,8 +582,12 @@
     let lastTime = 0;
     let velocity = 0;
     let didDrag = false;
-    let startedOnButton = false;
+    let gestureDecided = false;
+    let gestureCancelled = false;
+    let startedInHorizontal = false;
+    let startedInScroll = false;
     let suppressClickUntil = 0;
+    let scrollBodyRef = null;
 
     const readCurrentTranslate = () => {
       const raw = getComputedStyle(panel).getPropertyValue('--sheet-translate').trim();
@@ -486,36 +597,68 @@
       return sheetSnaps[kind] === 'expanded' ? 0 : sheetSnaps[kind] === 'half' ? halfTranslate : maxTranslate;
     };
 
-    const beginPointerDrag = (e, fromButton) => {
-      if (window.innerWidth >= 860) return;
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      activePointerId = e.pointerId;
-      startY = e.clientY;
-      lastY = e.clientY;
+    const beginDrag = (mode, x, y, target) => {
+      if (window.innerWidth >= 860 || activeMode) return;
+      const tag = target?.tagName || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      activeMode = mode;
+      startX = x;
+      startY = y;
+      lastY = y;
       lastTime = Date.now();
       velocity = 0;
       didDrag = false;
-      startedOnButton = fromButton;
+      gestureDecided = false;
+      gestureCancelled = false;
+      startedInHorizontal = !!target.closest?.('.bolt-promo-strip, .sheet-suggest-row');
+      scrollBodyRef = target.closest?.('.sheet-scroll-body') || null;
+      startedInScroll = !!scrollBodyRef;
       startTranslate = readCurrentTranslate();
       currentTranslate = startTranslate;
     };
 
-    const movePointerDrag = (e) => {
-      if (activePointerId !== e.pointerId) return;
-      const dy = e.clientY - startY;
-      if (!didDrag && Math.abs(dy) < 8) return;
-      if (!didDrag) {
+    const moveDrag = (mode, x, y, e) => {
+      if (activeMode !== mode || gestureCancelled) return;
+      const dx = x - startX;
+      const dy = y - startY;
+
+      if (!gestureDecided) {
+        if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
+        if (startedInHorizontal && Math.abs(dx) >= Math.abs(dy)) {
+          gestureCancelled = true;
+          return;
+        }
+        if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+          gestureCancelled = true;
+          return;
+        }
+        if (startedInScroll && scrollBodyRef && sheetSnaps[kind] === 'expanded') {
+          const canScroll = scrollBodyRef.scrollHeight > scrollBodyRef.clientHeight + 2;
+          if (dy < 0 && canScroll && (scrollBodyRef.scrollTop + scrollBodyRef.clientHeight < scrollBodyRef.scrollHeight - 1)) {
+            gestureCancelled = true;
+            return;
+          }
+          if (dy > 0 && scrollBodyRef.scrollTop > 1) {
+            gestureCancelled = true;
+            return;
+          }
+          if (dy < 0 && !canScroll) {
+            gestureCancelled = true;
+            return;
+          }
+        }
+        gestureDecided = true;
         didDrag = true;
         workspace.classList.add('sheet-dragging');
-        try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
       }
+
       if (e.cancelable) e.preventDefault();
       const { sheetH, peekH, maxTranslate } = getSheetMetrics(panel);
       currentTranslate = Math.min(maxTranslate, Math.max(0, startTranslate + dy));
       const now = Date.now();
       const dt = Math.max(1, now - lastTime);
-      velocity = (e.clientY - lastY) / dt;
-      lastY = e.clientY;
+      velocity = (y - lastY) / dt;
+      lastY = y;
       lastTime = now;
       const visible = Math.max(peekH, sheetH - currentTranslate);
       panel.style.setProperty('--sheet-translate', `${currentTranslate}px`);
@@ -523,16 +666,12 @@
       panel.classList.toggle('is-peek', currentTranslate >= maxTranslate - 18);
     };
 
-    const endPointerDrag = (e) => {
-      if (activePointerId !== e.pointerId) return;
-      activePointerId = null;
+    const endDrag = (mode) => {
+      if (activeMode !== mode) return;
+      activeMode = null;
       workspace.classList.remove('sheet-dragging');
-      if (!didDrag) {
-        // Only cycle here when tapping the bare handle zone; button clicks are handled once by bar.onclick
-        if (!startedOnButton) cycleSheetSnap(kind);
-        return;
-      }
-      suppressClickUntil = Date.now() + 250;
+      if (!didDrag) return;
+      suppressClickUntil = Date.now() + 280;
       const { maxTranslate, halfTranslate } = getSheetMetrics(panel);
       let target = 'half';
       if (velocity < -0.42) {
@@ -549,34 +688,59 @@
       applySheetSnap(kind, target);
     };
 
-    if (handleZone) {
-      handleZone.addEventListener('pointerdown', (e) => beginPointerDrag(e, false));
-      handleZone.addEventListener('pointermove', movePointerDrag);
-      handleZone.addEventListener('pointerup', endPointerDrag);
-      handleZone.addEventListener('pointercancel', endPointerDrag);
-    }
+    // Single clean touch path for mobile/WebView (lets user drag anywhere on the panel)
+    panel.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      beginDrag('touch', t.clientX, t.clientY, e.target);
+    }, { passive: true });
+    panel.addEventListener('touchmove', (e) => {
+      if (activeMode !== 'touch' || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      moveDrag('touch', t.clientX, t.clientY, e);
+    }, { passive: false });
+    panel.addEventListener('touchend', () => endDrag('touch'), { passive: true });
+    panel.addEventListener('touchcancel', () => endDrag('touch'), { passive: true });
 
-    if (bar) {
-      bar.addEventListener('pointerdown', (e) => beginPointerDrag(e, true));
-      bar.addEventListener('pointermove', movePointerDrag);
-      bar.addEventListener('pointerup', endPointerDrag);
-      bar.addEventListener('pointercancel', endPointerDrag);
-      bar.onclick = (e) => {
-        if (Date.now() < suppressClickUntil) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        if (bar.classList.contains('home-peek-bar')) {
-          riderSheetMode = 'route';
-          focusInlineSearch = true;
-          sheetSnaps.rider = 'expanded';
-          refreshRiderMapAndSheet();
-          return;
-        }
+    // Mouse drag fallback for desktop narrow windows
+    panel.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      beginDrag('mouse', e.clientX, e.clientY, e.target);
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (activeMode !== 'mouse') return;
+      moveDrag('mouse', e.clientX, e.clientY, e);
+    });
+    window.addEventListener('mouseup', () => endDrag('mouse'));
+
+    // Guard against ghost clicks after dragging & handle handle/bar taps
+    panel.addEventListener('click', (e) => {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.target.closest?.('.sheet-drag-handle-zone')) {
         cycleSheetSnap(kind);
-      };
-    }
+        return;
+      }
+      const peekBar = e.target.closest?.('.home-peek-bar');
+      if (peekBar && kind === 'rider') {
+        e.preventDefault();
+        riderSheetMode = 'route';
+        activeRouteField = 'dropoff';
+        routeSearchQuery = '';
+        focusInlineSearch = true;
+        sheetSnaps.rider = 'expanded';
+        refreshRiderMapAndSheet();
+        return;
+      }
+      const nonHomeBar = e.target.closest?.('.where-to-bar');
+      if (nonHomeBar && !nonHomeBar.classList.contains('home-peek-bar')) {
+        e.preventDefault();
+        cycleSheetSnap(kind);
+      }
+    }, true);
 
     applySheetSnap(kind, sheetSnaps[kind]);
   }
@@ -635,7 +799,12 @@
         refreshRiderMapAndSheet();
       }
     });
-    M.renderDrivers('rider', state.users.filter((u) => u.role === 'DRIVER'));
+    const busyIds = D.getBusyDriverIds(state.trips);
+    M.renderDrivers('rider', state.users.filter((u) => u.role === 'DRIVER'), {
+      busyDriverIds: busyIds,
+      onlyDriverId: activeTrip?.driverId || null,
+      privacyRound: !activeTrip?.driverId
+    });
 
     // Render sheet immediately with fallback estimate, then update from real OSRM route
     const fallbackKm = Math.max(0.2, Number((S.haversineKm(pickup.lat, pickup.lng, dropoff.lat, dropoff.lng) * 1.18).toFixed(2)));
@@ -644,7 +813,7 @@
 
     if (pickup && dropoff && pickup.id !== dropoff.id) {
       const osrm = await M.drawRoute('rider', pickup, dropoff, selectedVehicle);
-      if (osrm && riderTab === 'ride' && currentView === 'rider' && document.activeElement?.id !== 'sheet-dest-search') {
+      if (osrm && riderTab === 'ride' && currentView === 'rider' && !activeRouteField) {
         routeInfo = osrm;
         renderRiderSheet(user, pickup, dropoff, getActiveRiderTrip(user));
       }
@@ -792,6 +961,34 @@
     `).join('');
   }
 
+  function serviceIconSvg(type) {
+    if (type === 'BIKE') {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="16.5" r="2.5"/><circle cx="18" cy="16.5" r="2.5"/><path d="M8.5 16.5h4L16 11.5"/><path d="M5.5 12.5h4.8l1.6-2h3.7"/><path d="M18 16.5 14.6 8h2.2"/></svg>`;
+    }
+    if (type === 'CAR') {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15l2-5.5h10L19 15M4 15h16v3.5H4z"/><circle cx="7.5" cy="18.5" r="1.6"/><circle cx="16.5" cy="18.5" r="1.6"/></svg>`;
+    }
+    if (type === 'PARCEL') {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>`;
+    }
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 16H3.5v-6a4 4 0 0 1 4-4h6a3.5 3.5 0 0 1 3.1 1.9L19 12h1a1.5 1.5 0 0 1 1.5 1.5V16H19"/><path d="M3.5 12H19M10.5 6v6M9.2 16h5.6"/><circle cx="7" cy="16.5" r="2.2"/><circle cx="16.8" cy="16.5" r="2.2"/></svg>`;
+  }
+
+  function highlightMatch(text, query) {
+    const raw = String(text || '');
+    const q = String(query || '').trim();
+    if (!q) return S.escapeHtml(raw);
+    const lower = raw.toLowerCase();
+    const qLower = q.toLowerCase();
+    const idx = lower.indexOf(qLower);
+    if (idx === -1) return S.escapeHtml(raw);
+    return (
+      S.escapeHtml(raw.slice(0, idx)) +
+      `<span class="bolt-match">${S.escapeHtml(raw.slice(idx, idx + q.length))}</span>` +
+      S.escapeHtml(raw.slice(idx + q.length))
+    );
+  }
+
   function renderRiderHomeSheet(panel, user) {
     panel.classList.add('is-home');
     const hasPromo = (state.fares?.KEKE?.promoPct > 0) || (state.fares?.BIKE?.promoPct > 0);
@@ -816,27 +1013,26 @@
         ${promoStrip}
         <h2 class="bolt-home-heading">Let's get you on your way.</h2>
 
-        <div class="bolt-service-grid" role="group" aria-label="Choose service">
+        <div class="bolt-service-grid grid-4-tiles" role="group" aria-label="Choose service">
           <button type="button" class="bolt-service-tile" data-home-service="KEKE">
-            <span class="bolt-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 16H3.5v-6a4 4 0 0 1 4-4h6a3.5 3.5 0 0 1 3.1 1.9L19 12h1a1.5 1.5 0 0 1 1.5 1.5V16H19"/><path d="M3.5 12H19M10.5 6v6M9.2 16h5.6"/><circle cx="7" cy="16.5" r="2.2"/><circle cx="16.8" cy="16.5" r="2.2"/></svg>
-            </span>
+            <span class="bolt-tile-icon" aria-hidden="true">${serviceIconSvg('KEKE')}</span>
             <strong>Keke</strong>
           </button>
 
           <button type="button" class="bolt-service-tile" data-home-service="BIKE">
             ${hasPromo ? `<span class="bolt-tile-badge" aria-label="Promo available"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3H4v7l9.59 9.59a2 2 0 0 0 2.82 0l4.18-4.18a2 2 0 0 0 0-2.82Z"/></svg></span>` : ''}
-            <span class="bolt-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="16.5" r="2.5"/><circle cx="18" cy="16.5" r="2.5"/><path d="M8.5 16.5h4L16 11.5"/><path d="M5.5 12.5h4.8l1.6-2h3.7"/><path d="M18 16.5 14.6 8h2.2"/></svg>
-            </span>
+            <span class="bolt-tile-icon" aria-hidden="true">${serviceIconSvg('BIKE')}</span>
             <strong>Bike</strong>
           </button>
 
+          <button type="button" class="bolt-service-tile" data-home-service="CAR">
+            <span class="bolt-tile-icon" aria-hidden="true">${serviceIconSvg('CAR')}</span>
+            <strong>Car</strong>
+          </button>
+
           <button type="button" class="bolt-service-tile" data-home-service="PARCEL">
-            <span class="bolt-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
-            </span>
-            <strong>Send Parcel</strong>
+            <span class="bolt-tile-icon" aria-hidden="true">${serviceIconSvg('PARCEL')}</span>
+            <strong>Parcel</strong>
           </button>
         </div>
 
@@ -867,6 +1063,8 @@
       tile.onclick = () => {
         selectedVehicle = tile.dataset.homeService;
         riderSheetMode = 'route';
+        activeRouteField = null;
+        routeSearchQuery = '';
         sheetSnaps.rider = selectedVehicle === 'PARCEL' ? 'expanded' : 'half';
         refreshRiderMapAndSheet();
       };
@@ -874,6 +1072,8 @@
 
     document.getElementById('btn-home-where-to').onclick = () => {
       riderSheetMode = 'route';
+      activeRouteField = 'dropoff';
+      routeSearchQuery = '';
       focusInlineSearch = true;
       sheetSnaps.rider = 'expanded';
       refreshRiderMapAndSheet();
@@ -892,6 +1092,8 @@
         const loc = state.locations.find((x) => x.id === targetId);
         if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
         riderSheetMode = 'route';
+        activeRouteField = null;
+        routeSearchQuery = '';
         sheetSnaps.rider = 'half';
         refreshRiderMapAndSheet();
       };
@@ -942,7 +1144,9 @@
         return;
       }
 
-      // Accepted / Arriving / In Progress
+      // Accepted / Arriving / Arrived / In Progress — Live Tracking + Safety Centre
+      const driver = activeTrip.driverId ? state.users.find((u) => u.id === activeTrip.driverId) : null;
+      const ctx = makeSharedCtx();
       panel.innerHTML = buildSheetFrame(
         activeTrip.driverName || 'Driver Assigned',
         `${activeTrip.pickupName} → ${activeTrip.dropoffName}`,
@@ -951,35 +1155,35 @@
         <div class="surface-card" style="border-color:var(--purple-bright);">
           <div class="row-between">
             <span class="badge badge-purple">${S.escapeHtml(activeTrip.status.replace('_', ' '))}</span>
-            <strong>${S.formatNgn(activeTrip.fareNgn)}</strong>
+            <strong>${S.formatNgn(activeTrip.fareNgn)} • ${S.escapeHtml(activeTrip.paymentMethod || 'Cash')}</strong>
           </div>
-          <div>
-            <h3>Driver: ${S.escapeHtml(activeTrip.driverName || 'Assigned Driver')}</h3>
-            <p>${S.escapeHtml(activeTrip.vehicleType)} • ${S.escapeHtml(activeTrip.pickupName)} → ${S.escapeHtml(activeTrip.dropoffName)}</p>
+          ${driver ? Safety.verifiedDriverCardHtml(driver, activeTrip) : `<h3>Driver: ${S.escapeHtml(activeTrip.driverName || 'Assigned Driver')}</h3>`}
+          <div class="safety-pin-strip">
+            <span style="font-size:0.82rem;font-weight:700;">4-Digit Ride PIN</span>
+            <strong style="font-family:var(--font-display);font-size:1.25rem;letter-spacing:0.15em;">${S.escapeHtml(activeTrip.boardingPin)}</strong>
           </div>
-          ${user.pinEnabled ? `
-            <div class="row-between" style="padding:10px 12px;border-radius:12px;background:var(--accent-soft);">
-              <span style="font-size:0.82rem;font-weight:700;">Share Boarding PIN</span>
-              <strong style="font-family:var(--font-display);font-size:1.2rem;letter-spacing:0.15em;">${S.escapeHtml(activeTrip.boardingPin)}</strong>
-            </div>
-          ` : ''}
-          ${activeTrip.vehicleType === 'PARCEL' ? `
-            <div style="font-size:0.82rem;color:var(--text-muted);background:var(--bg-elevated);padding:10px;border-radius:12px;">
-              <strong>Recipient:</strong> ${S.escapeHtml(activeTrip.parcelRecipientName)} (${S.formatPhone(activeTrip.parcelRecipientPhone)})
-              ${activeTrip.parcelNote ? `<br/>Note: ${S.escapeHtml(activeTrip.parcelNote)}` : ''}
-            </div>
-          ` : ''}
-          <button class="btn btn-secondary btn-sm" id="btn-cancel-accepted">Cancel Trip</button>
+          <div class="grid-3">
+            <button type="button" class="btn btn-outline-purple btn-sm" id="btn-active-chat">Chat</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-active-share">Share Ride</button>
+            <button type="button" class="btn btn-danger-inverted btn-sm" id="btn-active-safety">Safety / SOS</button>
+          </div>
+          ${activeTrip.status !== 'IN_PROGRESS' ? `<button class="btn btn-secondary btn-sm btn-block" id="btn-cancel-accepted">Cancel Trip</button>` : ''}
         </div>
         `
       );
       bindSheetDrag('rider');
-      document.getElementById('btn-cancel-accepted').onclick = () => {
+      document.getElementById('btn-active-chat')?.addEventListener('click', () => Safety.openChatModal(ctx, activeTrip));
+      document.getElementById('btn-active-share')?.addEventListener('click', () => Safety.openShareRideModal(ctx, activeTrip));
+      document.getElementById('btn-active-safety')?.addEventListener('click', () => Safety.openSafetyCenter(ctx, { activeTrip }));
+      document.getElementById('btn-cancel-accepted')?.addEventListener('click', () => {
         activeTrip.status = 'CANCELLED';
+        activeTrip.cancelledBy = 'RIDER';
+        activeTrip.cancelledAt = Date.now();
+        Safety.expireShareLinksForTrip(state, activeTrip.id);
         save();
         toast('Trip cancelled');
         refreshRiderMapAndSheet();
-      };
+      });
       return;
     }
 
@@ -1023,73 +1227,178 @@
       return;
     }
 
-    // Route & Booking Sheet (with inline destination search)
+    // Clean Bolt-inspired Route Sheet (unified searchable Pickup/Dropoff card, no clutter)
     panel.classList.remove('is-home');
     const dist = routeInfo ? routeInfo.distanceKm : 0.8;
     const dur = routeInfo ? routeInfo.durationMin : 4;
     const kekeFare = estimateFare('KEKE', dist, dur);
     const bikeFare = estimateFare('BIKE', dist, dur);
+    const carFare = estimateFare('CAR', dist, dur);
     const parcelFare = estimateFare('PARCEL', dist, dur);
-    const activeFare = selectedVehicle === 'BIKE' ? bikeFare : selectedVehicle === 'PARCEL' ? parcelFare : kekeFare;
+    const activeFare = selectedVehicle === 'BIKE' ? bikeFare : selectedVehicle === 'CAR' ? carFare : selectedVehicle === 'PARCEL' ? parcelFare : kekeFare;
 
-    const optionsHtml = (selectedId) => state.locations.map((l) =>
-      `<option value="${l.id}" ${l.id === selectedId ? 'selected' : ''}>${S.escapeHtml(l.name)}${l.status !== 'VERIFIED' ? ' (Approx)' : ''}</option>`
-    ).join('');
+    const pickupValue = activeRouteField === 'pickup' ? routeSearchQuery : (pickup?.name || '');
+    const dropoffValue = activeRouteField === 'dropoff' ? routeSearchQuery : (dropoff?.name || '');
 
-    const suggestHtml = buildSuggestedPlacesHtml(user);
     panel.innerHTML = `
       <div class="sheet-grab-area" aria-label="Drag to resize panel">
         <div class="sheet-drag-handle-zone" aria-hidden="true">
           <div class="sheet-handle"></div>
         </div>
         <div class="route-mode-header">
-          <button type="button" class="route-back-btn" id="btn-route-back" aria-label="Back to home">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+          <button type="button" class="route-back-btn" id="btn-route-back" aria-label="Close route">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
-          <div class="route-mode-title" style="flex:1;min-width:0;">Plan your ride</div>
-          <span class="where-to-pill">${S.formatNgn(activeFare.total)}</span>
+          <div class="route-mode-title">Route</div>
         </div>
       </div>
-      <div class="sheet-suggest-row" aria-label="Suggested places">${suggestHtml}</div>
-      <div class="sheet-scroll-body">
-        <div class="inline-search-box">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="sheet-dest-search" type="text" placeholder="Search Chapel, ICT, Hostels, Plus Code..." autocomplete="off" />
-          <button type="button" id="btn-sheet-clear-search" class="clear-btn hidden" aria-label="Clear search">&times;</button>
-          <div id="sheet-search-results" class="search-dropdown hidden"></div>
-        </div>
 
-        <div class="route-card">
-          <div class="route-inputs">
-            <div class="route-pick">
-              <span class="pin-dot pickup"></span>
-              <select id="sel-pickup" aria-label="Pickup location">${optionsHtml(pickup.id)}</select>
+      <div class="sheet-scroll-body">
+        <div class="bolt-route-wrap">
+          <div class="bolt-route-card ${activeRouteField ? 'is-focused' : ''}" id="bolt-route-card">
+            <div class="bolt-route-rail" aria-hidden="true">
+              <span class="bolt-rail-dot pickup"></span>
+              <span class="bolt-rail-line"></span>
+              <span class="bolt-rail-dot dropoff"></span>
             </div>
-            <div class="route-pick">
-              <span class="pin-dot dropoff"></span>
-              <select id="sel-dropoff" aria-label="Dropoff location">${optionsHtml(dropoff.id)}</select>
+            <div class="bolt-route-fields">
+              <div class="bolt-route-field">
+                <input id="route-pickup-input" type="text" value="${S.escapeHtml(pickupValue)}" placeholder="Pickup location" autocomplete="off" aria-label="Pickup location" />
+                <button type="button" class="bolt-route-clear ${pickupValue ? '' : 'hidden'}" id="btn-clear-pickup" aria-label="Clear pickup">&times;</button>
+              </div>
+              <div class="bolt-route-field">
+                <input id="route-dropoff-input" type="text" value="${S.escapeHtml(dropoffValue)}" placeholder="Where to?" autocomplete="off" aria-label="Dropoff location" />
+                <button type="button" class="bolt-route-clear ${dropoffValue ? '' : 'hidden'}" id="btn-clear-dropoff" aria-label="Clear dropoff">&times;</button>
+              </div>
             </div>
           </div>
-          <button type="button" class="icon-btn" id="btn-swap-locs" aria-label="Swap pickup and dropoff" title="Swap">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 16-4-4 4-4M17 8l4 4-4 4M3 12h18"/></svg>
+          <button type="button" class="bolt-route-swap" id="btn-swap-locs" aria-label="Swap pickup and dropoff" title="Swap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4"/></svg>
           </button>
         </div>
 
-        <div class="vehicle-grid">
+        <div id="route-dynamic-area" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    `;
+
+    bindSheetDrag('rider');
+
+    const renderRouteDynamicArea = () => {
+      const host = document.getElementById('route-dynamic-area');
+      const card = document.getElementById('bolt-route-card');
+      if (!host) return;
+      if (card) card.classList.toggle('is-focused', !!activeRouteField);
+
+      if (activeRouteField) {
+        const q = routeSearchQuery.trim().toLowerCase();
+        const anchor = activeRouteField === 'pickup' ? dropoff : pickup;
+        const clockIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+        const pinIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`;
+
+        let rows = [];
+        if (!q) {
+          const seen = new Set();
+          const addLoc = (id, isRecent, label) => {
+            if (!id || seen.has(id)) return;
+            const loc = state.locations.find((l) => l.id === id);
+            if (!loc) return;
+            seen.add(id);
+            rows.push({ loc, isRecent, sub: label || `${loc.category} • Bingham` });
+          };
+          const trips = (state.trips || []).filter((t) => t.riderId === user.id && t.dropoffId);
+          trips.slice(0, 6).forEach((t) => addLoc(t.dropoffId, true, 'Recent trip'));
+          if (user.savedHomeId) addLoc(user.savedHomeId, false, 'Saved Hostel');
+          if (user.savedFacultyId) addLoc(user.savedFacultyId, false, 'Saved Faculty');
+          ['loc_chapel', 'loc_ict', 'loc_new_boys', 'loc_big_cafe', 'loc_green_plaza'].forEach((id) => addLoc(id, false));
+          rows = rows.slice(0, 6);
+        } else {
+          rows = state.locations
+            .filter((l) =>
+              l.name.toLowerCase().includes(q) ||
+              l.category.toLowerCase().includes(q) ||
+              (l.plusCode || '').toLowerCase().includes(q)
+            )
+            .slice(0, 8)
+            .map((loc) => ({ loc, isRecent: false, sub: `${loc.category}${loc.status === 'VERIFIED' ? ' • Bingham' : ' • Approx'}` }));
+        }
+
+        host.innerHTML = rows.length
+          ? `<div class="bolt-results-list" role="listbox" aria-label="Locations">
+              ${rows.map(({ loc, isRecent, sub }) => {
+                const km = anchor && anchor.id !== loc.id
+                  ? S.haversineKm(anchor.lat, anchor.lng, loc.lat, loc.lng).toFixed(1)
+                  : '';
+                return `
+                  <button type="button" class="bolt-result-row" data-route-pick="${loc.id}">
+                    <span class="bolt-result-icon" aria-hidden="true">${isRecent ? clockIcon : pinIcon}</span>
+                    <span class="bolt-result-text">
+                      <strong>${highlightMatch(loc.name, routeSearchQuery)}</strong>
+                      <small>${S.escapeHtml(sub)}</small>
+                    </span>
+                    ${km ? `<span class="bolt-result-dist">${km} km</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>`
+          : `<div style="padding:18px 8px;text-align:center;color:var(--text-faint);font-size:0.88rem;">No campus locations match "${S.escapeHtml(routeSearchQuery.trim())}"</div>`;
+
+        host.querySelectorAll('[data-route-pick]').forEach((row) => {
+          row.onclick = () => {
+            const targetId = row.dataset.routePick;
+            if (activeRouteField === 'pickup') {
+              if (targetId === dropoffId) {
+                const prev = pickupId;
+                pickupId = targetId;
+                dropoffId = prev !== targetId ? prev : (state.locations.find((x) => x.id !== targetId)?.id || dropoffId);
+              } else {
+                pickupId = targetId;
+              }
+            } else {
+              if (targetId === pickupId) {
+                const prev = dropoffId;
+                dropoffId = targetId;
+                pickupId = prev !== targetId ? prev : (state.locations.find((x) => x.id !== targetId)?.id || pickupId);
+              } else {
+                dropoffId = targetId;
+              }
+            }
+            const loc = state.locations.find((x) => x.id === targetId);
+            if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
+            activeRouteField = null;
+            routeSearchQuery = '';
+            sheetSnaps.rider = selectedVehicle === 'PARCEL' ? 'expanded' : 'half';
+            refreshRiderMapAndSheet();
+          };
+        });
+        return;
+      }
+
+      // Clean Booking Picker (no redundant fare pill or technical route jargon)
+      host.innerHTML = `
+        <div class="vehicle-grid grid-4-tiles">
           <button type="button" class="vehicle-card ${selectedVehicle === 'KEKE' ? 'active' : ''}" data-veh="KEKE">
+            <span class="vehicle-card-icon" aria-hidden="true">${serviceIconSvg('KEKE')}</span>
             <strong>Keke</strong>
             <span>${S.formatNgn(kekeFare.total)}</span>
             <small>${dur} min</small>
           </button>
           <button type="button" class="vehicle-card ${selectedVehicle === 'BIKE' ? 'active' : ''}" data-veh="BIKE">
+            <span class="vehicle-card-icon" aria-hidden="true">${serviceIconSvg('BIKE')}</span>
             <strong>Bike</strong>
             <span>${S.formatNgn(bikeFare.total)}</span>
             <small>${Math.max(2, dur - 1)} min</small>
           </button>
+          <button type="button" class="vehicle-card ${selectedVehicle === 'CAR' ? 'active' : ''}" data-veh="CAR">
+            <span class="vehicle-card-icon" aria-hidden="true">${serviceIconSvg('CAR')}</span>
+            <strong>Car</strong>
+            <span>${S.formatNgn(carFare.total)}</span>
+            <small>${Math.max(2, dur - 1)} min</small>
+          </button>
           <button type="button" class="vehicle-card ${selectedVehicle === 'PARCEL' ? 'active' : ''}" data-veh="PARCEL">
-            <strong>Send Parcel</strong>
+            <span class="vehicle-card-icon" aria-hidden="true">${serviceIconSvg('PARCEL')}</span>
+            <strong>Parcel</strong>
             <span>${S.formatNgn(parcelFare.total)}</span>
-            <small>Door drop</small>
+            <small>Drop</small>
           </button>
         </div>
 
@@ -1104,149 +1413,152 @@
           </div>
         ` : ''}
 
-        <div class="route-summary-row">
-          <span>${dist.toFixed(2)} km • ${dur} min • <span style="color:var(--accent-bright);">${routeInfo?.source === 'OSRM' ? 'OSRM Road Route' : 'Campus Estimate'}</span></span>
-          <strong>${S.formatNgn(activeFare.total)}</strong>
-        </div>
+        <div class="route-meta-quiet">${dist.toFixed(1)} km • ${dur} min</div>
 
         <button type="button" id="btn-book-ride" class="btn btn-primary btn-lg btn-block">
-          ${selectedVehicle === 'PARCEL' ? `Send Parcel • ${S.formatNgn(activeFare.total)}` : `Book ${selectedVehicle === 'BIKE' ? 'Bike' : 'Keke'} • ${S.formatNgn(activeFare.total)}`}
+          ${selectedVehicle === 'PARCEL' ? `Send Parcel • ${S.formatNgn(activeFare.total)}` : `Book ${selectedVehicle === 'BIKE' ? 'Bike' : selectedVehicle === 'CAR' ? 'Car' : 'Keke'} • ${S.formatNgn(activeFare.total)}`}
         </button>
-      </div>
-    `;
+      `;
 
-    bindSheetDrag('rider');
+      host.querySelectorAll('[data-veh]').forEach((b) => {
+        b.onclick = () => {
+          selectedVehicle = b.dataset.veh;
+          if (selectedVehicle === 'PARCEL') sheetSnaps.rider = 'expanded';
+          renderRiderSheet(user, pickup, dropoff, null);
+        };
+      });
+
+      if (selectedVehicle === 'PARCEL') {
+        document.getElementById('parcel-name').oninput = (e) => { parcelDraft.recipientName = e.target.value; };
+        document.getElementById('parcel-phone').oninput = (e) => { parcelDraft.recipientPhone = e.target.value; };
+        document.getElementById('parcel-note').oninput = (e) => { parcelDraft.note = e.target.value; };
+      }
+
+      document.getElementById('btn-book-ride').onclick = () => {
+        if (pickup.id === dropoff.id) return toast('Pickup and dropoff must be different.');
+        if (selectedVehicle === 'PARCEL') {
+          if (!parcelDraft.recipientName.trim()) return toast('Enter the parcel recipient name.');
+          if (S.normalizePhone(parcelDraft.recipientPhone).length < 10) return toast('Enter a valid recipient phone number.');
+        }
+
+        const trip = {
+          id: S.uid('trp'),
+          riderId: user.id,
+          riderName: user.name,
+          driverId: null,
+          driverName: '',
+          vehicleType: selectedVehicle,
+          pickupId: pickup.id,
+          pickupName: pickup.name,
+          dropoffId: dropoff.id,
+          dropoffName: dropoff.name,
+          distanceKm: dist,
+          durationMin: dur,
+          fareNgn: activeFare.total,
+          commissionNgn: activeFare.commission,
+          driverEarnNgn: activeFare.driverEarn,
+          paymentMethod: user.paymentPref || 'Cash',
+          status: 'SEARCHING',
+          boardingPin: user.boardingPin || S.generatePin(),
+          rating: 0,
+          parcelRecipientName: selectedVehicle === 'PARCEL' ? parcelDraft.recipientName.trim() : '',
+          parcelRecipientPhone: selectedVehicle === 'PARCEL' ? S.normalizePhone(parcelDraft.recipientPhone) : '',
+          parcelNote: selectedVehicle === 'PARCEL' ? parcelDraft.note.trim() : '',
+          createdAt: Date.now()
+        };
+        state.trips.unshift(trip);
+        const offered = Driver.offerNextEligibleDriver(state, trip);
+        if (offered) {
+          pushNotification(offered.id, 'DRIVER', 'REQUEST', `New ${trip.vehicleType} Request`, `${trip.pickupName} → ${trip.dropoffName} (${S.formatNgn(trip.fareNgn)})`, trip.id);
+        }
+        parcelDraft = { recipientName: '', recipientPhone: '', note: '' };
+        activeRouteField = null;
+        routeSearchQuery = '';
+        save();
+        toast('Searching for nearest campus driver…');
+        refreshRiderMapAndSheet();
+      };
+    };
+
+    renderRouteDynamicArea();
 
     document.getElementById('btn-route-back').onclick = () => {
       riderSheetMode = 'home';
+      activeRouteField = null;
+      routeSearchQuery = '';
       focusInlineSearch = false;
       sheetSnaps.rider = 'half';
       refreshRiderMapAndSheet();
     };
 
-    const sInput = document.getElementById('sheet-dest-search');
-    const sClear = document.getElementById('btn-sheet-clear-search');
-    const sBox = document.getElementById('sheet-search-results');
-    const updateInlineSearch = () => {
-      const q = sInput.value.trim().toLowerCase();
-      sClear.classList.toggle('hidden', !q);
-      if (!q) { sBox.classList.add('hidden'); return; }
-      const hits = state.locations.filter((l) =>
-        l.name.toLowerCase().includes(q) || l.category.toLowerCase().includes(q) || (l.plusCode || '').toLowerCase().includes(q)
-      );
-      sBox.innerHTML = hits.map((l) => `
-        <div class="search-item" data-inline-pick="${l.id}">
-          <div>
-            <strong>${S.escapeHtml(l.name)}</strong>
-            <small>${S.escapeHtml(l.category)} • ${l.status === 'VERIFIED' ? 'Verified' : 'Approximate'}</small>
-          </div>
-          <span class="badge ${l.status === 'VERIFIED' ? 'badge-purple' : 'badge-outline'}">${l.status === 'VERIFIED' ? 'PIN' : 'APPROX'}</span>
-        </div>
-      `).join('') || `<div class="search-item"><small>No campus landmarks match "${S.escapeHtml(q)}"</small></div>`;
-      sBox.classList.remove('hidden');
-      sBox.querySelectorAll('[data-inline-pick]').forEach((row) => {
-        row.onclick = () => {
-          const targetId = row.dataset.inlinePick;
-          if (targetId === pickupId) {
-            dropoffId = targetId;
-            const fallback = state.locations.find((x) => x.id !== targetId);
-            if (fallback) pickupId = fallback.id;
-          } else {
-            dropoffId = targetId;
-          }
-          const loc = state.locations.find((x) => x.id === dropoffId);
-          if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
-          sBox.classList.add('hidden');
-          sheetSnaps.rider = 'half';
-          refreshRiderMapAndSheet();
-        };
-      });
-    };
-    sInput.oninput = updateInlineSearch;
-    sInput.onfocus = () => {
-      if (window.innerWidth < 860 && sheetSnaps.rider !== 'expanded') applySheetSnap('rider', 'expanded');
-      updateInlineSearch();
-    };
-    sClear.onclick = () => { sInput.value = ''; sClear.classList.add('hidden'); sBox.classList.add('hidden'); };
-    if (focusInlineSearch) {
-      focusInlineSearch = false;
-      setTimeout(() => sInput?.focus(), 120);
-    }
-
-    panel.querySelectorAll('[data-suggest-loc]').forEach((chip) => {
-      chip.onclick = () => {
-        const targetId = chip.dataset.suggestLoc;
-        if (!targetId) return;
-        if (targetId === pickupId) {
-          dropoffId = targetId;
-          const fallback = state.locations.find((x) => x.id !== targetId);
-          if (fallback) pickupId = fallback.id;
-        } else {
-          dropoffId = targetId;
-        }
-        const loc = state.locations.find((x) => x.id === targetId);
-        if (loc) M.flyTo('rider', loc.lat, loc.lng, 17);
-        if (sheetSnaps.rider === 'peek') sheetSnaps.rider = 'half';
-        refreshRiderMapAndSheet();
-      };
-    });
-
-    document.getElementById('sel-pickup').onchange = (e) => { pickupId = e.target.value; refreshRiderMapAndSheet(); };
-    document.getElementById('sel-dropoff').onchange = (e) => { dropoffId = e.target.value; refreshRiderMapAndSheet(); };
-    document.getElementById('btn-swap-locs').onclick = () => { [pickupId, dropoffId] = [dropoffId, pickupId]; refreshRiderMapAndSheet(); };
-
-    panel.querySelectorAll('[data-veh]').forEach((b) => {
-      b.onclick = () => {
-        selectedVehicle = b.dataset.veh;
-        if (selectedVehicle === 'PARCEL') sheetSnaps.rider = 'expanded';
-        renderRiderSheet(user, pickup, dropoff, null);
-      };
-    });
-
-    if (selectedVehicle === 'PARCEL') {
-      document.getElementById('parcel-name').oninput = (e) => { parcelDraft.recipientName = e.target.value; };
-      document.getElementById('parcel-phone').oninput = (e) => { parcelDraft.recipientPhone = e.target.value; };
-      document.getElementById('parcel-note').oninput = (e) => { parcelDraft.note = e.target.value; };
-    }
-
-    document.getElementById('btn-book-ride').onclick = () => {
-      if (pickup.id === dropoff.id) return toast('Pickup and dropoff must be different.');
-      if (selectedVehicle === 'PARCEL') {
-        if (!parcelDraft.recipientName.trim()) return toast('Enter the parcel recipient name.');
-        if (S.normalizePhone(parcelDraft.recipientPhone).length < 10) return toast('Enter a valid recipient phone number.');
-      }
-
-      const trip = {
-        id: S.uid('trp'),
-        riderId: user.id,
-        riderName: user.name,
-        driverId: null,
-        driverName: '',
-        vehicleType: selectedVehicle,
-        pickupId: pickup.id,
-        pickupName: pickup.name,
-        dropoffId: dropoff.id,
-        dropoffName: dropoff.name,
-        distanceKm: dist,
-        durationMin: dur,
-        fareNgn: activeFare.total,
-        commissionNgn: activeFare.commission,
-        driverEarnNgn: activeFare.driverEarn,
-        paymentMethod: user.paymentPref || 'Cash',
-        status: 'SEARCHING',
-        boardingPin: user.boardingPin || S.generatePin(),
-        rating: 0,
-        parcelRecipientName: selectedVehicle === 'PARCEL' ? parcelDraft.recipientName.trim() : '',
-        parcelRecipientPhone: selectedVehicle === 'PARCEL' ? S.normalizePhone(parcelDraft.recipientPhone) : '',
-        parcelNote: selectedVehicle === 'PARCEL' ? parcelDraft.note.trim() : '',
-        createdAt: Date.now()
-      };
-      state.trips.unshift(trip);
-      parcelDraft = { recipientName: '', recipientPhone: '', note: '' };
-      save();
-      toast('Searching for nearest campus driver…');
+    document.getElementById('btn-swap-locs').onclick = () => {
+      [pickupId, dropoffId] = [dropoffId, pickupId];
+      activeRouteField = null;
+      routeSearchQuery = '';
       refreshRiderMapAndSheet();
     };
+
+    const pInput = document.getElementById('route-pickup-input');
+    const dInput = document.getElementById('route-dropoff-input');
+    const pClear = document.getElementById('btn-clear-pickup');
+    const dClear = document.getElementById('btn-clear-dropoff');
+
+    const activateField = (field) => {
+      activeRouteField = field;
+      routeSearchQuery = '';
+      if (field === 'pickup') {
+        pInput.value = '';
+        pClear.classList.add('hidden');
+        dInput.value = dropoff?.name || '';
+        dClear.classList.toggle('hidden', !dInput.value);
+      } else {
+        dInput.value = '';
+        dClear.classList.add('hidden');
+        pInput.value = pickup?.name || '';
+        pClear.classList.toggle('hidden', !pInput.value);
+      }
+      if (window.innerWidth < 860 && sheetSnaps.rider !== 'expanded') applySheetSnap('rider', 'expanded');
+      renderRouteDynamicArea();
+    };
+
+    pInput.onfocus = () => { if (activeRouteField !== 'pickup') activateField('pickup'); };
+    dInput.onfocus = () => { if (activeRouteField !== 'dropoff') activateField('dropoff'); };
+    pInput.oninput = () => {
+      activeRouteField = 'pickup';
+      routeSearchQuery = pInput.value;
+      pClear.classList.toggle('hidden', !pInput.value);
+      renderRouteDynamicArea();
+    };
+    dInput.oninput = () => {
+      activeRouteField = 'dropoff';
+      routeSearchQuery = dInput.value;
+      dClear.classList.toggle('hidden', !dInput.value);
+      renderRouteDynamicArea();
+    };
+    pClear.onclick = () => {
+      activeRouteField = 'pickup';
+      routeSearchQuery = '';
+      pInput.value = '';
+      pClear.classList.add('hidden');
+      pInput.focus();
+      renderRouteDynamicArea();
+    };
+    dClear.onclick = () => {
+      activeRouteField = 'dropoff';
+      routeSearchQuery = '';
+      dInput.value = '';
+      dClear.classList.add('hidden');
+      dInput.focus();
+      renderRouteDynamicArea();
+    };
+
+    if (focusInlineSearch) {
+      focusInlineSearch = false;
+      setTimeout(() => {
+        if (activeRouteField === 'pickup') pInput?.focus();
+        else dInput?.focus();
+      }, 120);
+    }
   }
 
   function handleIdCardUpload(file, user, done) {
@@ -1325,258 +1637,41 @@
   }
 
   function openComplaintModal(tripId) {
-    const user = getUser();
-    openModal(`
-      <h3>Report an Issue</h3>
-      <form id="new-cmp-form" class="form-stack">
-        <div class="field"><label>Subject</label><input id="cmp-subj" required placeholder="e.g. Route or pickup issue" /></div>
-        <div class="field"><label>Details</label><textarea id="cmp-det" required placeholder="Describe what happened..."></textarea></div>
-        <div class="row-gap" style="justify-content:flex-end;">
-          <button type="button" class="btn btn-secondary btn-sm" data-close-modal>Cancel</button>
-          <button type="submit" class="btn btn-primary btn-sm">Submit Report</button>
-        </div>
-      </form>
-    `);
-    document.getElementById('new-cmp-form').onsubmit = (e) => {
-      e.preventDefault();
-      state.complaints.unshift({
-        id: S.uid('cmp'),
-        userId: user.id,
-        userName: user.name,
-        tripId: tripId || '',
-        subject: document.getElementById('cmp-subj').value.trim(),
-        details: document.getElementById('cmp-det').value.trim(),
-        status: 'OPEN',
-        adminNote: '',
-        createdAt: Date.now()
-      });
-      save();
-      closeModal();
-      toast('Complaint submitted to Admin');
-    };
+    const trip = tripId ? state.trips.find((t) => t.id === tripId) : null;
+    Safety.openReportProblemModal(makeSharedCtx(), trip, 'Trip Issue');
   }
 
-  /* ==================== DRIVER MODE ==================== */
+  /* ==================== DRIVER MODE (5-Tab Dashboard) ==================== */
   function initDriverView() {
-    switchDriverTab(driverTab || 'dispatch');
+    switchDriverTab(driverTab || 'home');
   }
 
   function switchDriverTab(tab) {
-    driverTab = tab;
-    document.querySelectorAll('[data-driver-tab]').forEach((b) => b.classList.toggle('active', b.dataset.driverTab === tab));
+    const normalized = tab === 'dispatch' ? 'home' : tab === 'account' ? 'profile' : tab;
+    driverTab = normalized;
+    document.querySelectorAll('[data-driver-tab]').forEach((b) => b.classList.toggle('active', b.dataset.driverTab === normalized));
     document.querySelectorAll('#view-driver .tab-panel').forEach((p) => p.classList.remove('active'));
-    document.getElementById(`driver-tab-${tab}`)?.classList.add('active');
+    document.getElementById(`driver-tab-${normalized}`)?.classList.add('active');
 
-    if (tab === 'dispatch') {
+    const ctx = makeSharedCtx();
+    if (normalized === 'home') {
       const layer = getPreferredMapLayer();
       M.create('driver', 'driver-map', layer);
-      syncLayerButtons('driver', layer);
-      refreshDriverDispatch();
+      Driver.renderHome(ctx);
       M.invalidate('driver');
-    } else if (tab === 'earnings') {
-      renderDriverEarnings();
-    } else if (tab === 'account') {
-      accountSubpage = 'home';
-      renderAccountPanel('driver-account-root', getUser());
+    } else if (normalized === 'rides') {
+      Driver.renderRides(ctx);
+    } else if (normalized === 'earnings') {
+      Driver.renderEarnings(ctx);
+    } else if (normalized === 'notifications') {
+      Driver.renderNotifications(ctx);
+    } else if (normalized === 'profile') {
+      Driver.renderProfile(ctx);
     }
   }
 
   function refreshDriverDispatch() {
-    const user = getUser();
-    if (!user) return;
-    renderAnnouncementStrip('driver-announcement-bar', 'DRIVER');
-
-    const toggle = document.getElementById('btn-driver-online-toggle');
-    const lbl = document.getElementById('driver-online-label');
-    if (toggle && lbl) {
-      toggle.classList.toggle('online', !!user.isOnline);
-      toggle.setAttribute('aria-pressed', String(!!user.isOnline));
-      lbl.textContent = user.isOnline ? 'Online • Accepting' : 'Offline • Go Online';
-    }
-
-    const earned = state.trips
-      .filter((t) => t.driverId === user.id && t.status === 'COMPLETED')
-      .reduce((sum, t) => sum + Number(t.driverEarnNgn || 0), 0);
-    const pill = document.getElementById('driver-quick-earnings');
-    if (pill) pill.textContent = `${S.formatNgn(earned)} earned`;
-
-    const active = state.trips.find((t) => t.driverId === user.id && ['ACCEPTED', 'ARRIVING', 'IN_PROGRESS'].includes(t.status));
-    const openReqs = state.trips.filter((t) => t.status === 'SEARCHING');
-
-    M.renderLocations('driver', state.locations, {
-      pickupId: active?.pickupId,
-      dropoffId: active?.dropoffId
-    });
-    M.renderDrivers('driver', state.users.filter((u) => u.role === 'DRIVER'));
-    if (active) {
-      const p = state.locations.find((l) => l.id === active.pickupId);
-      const d = state.locations.find((l) => l.id === active.dropoffId);
-      if (p && d) M.drawRoute('driver', p, d, active.vehicleType);
-    } else {
-      M.clearRoute('driver');
-    }
-
-    const panel = document.getElementById('driver-dispatch-panel');
-    if (!panel) return;
-
-    if (active) {
-      const nextStep = active.status === 'ACCEPTED'
-        ? { status: 'ARRIVING', label: 'Mark Arriving at Pickup' }
-        : active.status === 'ARRIVING'
-          ? { status: 'IN_PROGRESS', label: 'Start Trip' }
-          : { status: 'COMPLETED', label: `Complete • Earn ${S.formatNgn(active.driverEarnNgn)}` };
-
-      if (sheetSnaps.driver === 'peek') sheetSnaps.driver = 'half';
-      panel.innerHTML = buildSheetFrame(
-        `Active ${active.vehicleType}`,
-        `${active.pickupName} → ${active.dropoffName}`,
-        S.formatNgn(active.driverEarnNgn),
-        `
-        <div class="surface-card" style="border-color:var(--purple-bright);">
-          <div class="row-between">
-            <span class="badge badge-purple">${S.escapeHtml(active.vehicleType)} • ${S.escapeHtml(active.status.replace('_', ' '))}</span>
-            <strong>${S.formatNgn(active.driverEarnNgn)} net</strong>
-          </div>
-          <h3>${S.escapeHtml(active.pickupName)} → ${S.escapeHtml(active.dropoffName)}</h3>
-          <p>Rider: <strong>${S.escapeHtml(active.riderName)}</strong> • ${active.distanceKm} km • ${S.escapeHtml(active.paymentMethod)}</p>
-          ${active.boardingPin ? `<div class="badge badge-soft">Boarding PIN Check: ${S.escapeHtml(active.boardingPin)}</div>` : ''}
-          ${active.vehicleType === 'PARCEL' ? `
-            <div class="inline-alert">
-              <strong>Parcel Recipient:</strong> ${S.escapeHtml(active.parcelRecipientName)} (${S.formatPhone(active.parcelRecipientPhone)})
-              ${active.parcelNote ? `<br/>Note: ${S.escapeHtml(active.parcelNote)}` : ''}
-            </div>
-          ` : ''}
-          <button id="btn-advance-trip" class="btn btn-primary btn-lg btn-block">${S.escapeHtml(nextStep.label)}</button>
-        </div>
-        `
-      );
-      bindSheetDrag('driver');
-      document.getElementById('btn-advance-trip').onclick = () => {
-        active.status = nextStep.status;
-        if (nextStep.status === 'COMPLETED') {
-          state.transactions.unshift({
-            id: S.uid('tx'),
-            tripId: active.id,
-            userId: active.riderId,
-            userName: active.riderName,
-            type: 'FARE',
-            amountNgn: active.fareNgn,
-            status: 'PAID',
-            note: `${active.vehicleType}: ${active.pickupName} → ${active.dropoffName}`,
-            createdAt: Date.now()
-          });
-          state.transactions.unshift({
-            id: S.uid('tx'),
-            tripId: active.id,
-            userId: user.id,
-            userName: user.name,
-            type: 'COMMISSION',
-            amountNgn: active.commissionNgn,
-            status: 'SETTLED',
-            note: `Platform fee for ${active.id}`,
-            createdAt: Date.now()
-          });
-          toast(`Completed! Earned ${S.formatNgn(active.driverEarnNgn)}`);
-        } else {
-          toast(`Trip marked ${nextStep.status.replace('_', ' ')}`);
-        }
-        save();
-        refreshDriverDispatch();
-      };
-      return;
-    }
-
-    if (!user.isOnline) {
-      panel.innerHTML = buildSheetFrame(
-        'Driver Offline',
-        'Tap Go Online to accept rides',
-        'Offline',
-        `
-        <div class="empty-state">
-          <strong>You are currently offline</strong>
-          <p>Tap <strong>Go Online</strong> above to start receiving Keke, Bike &amp; Parcel dispatch requests.</p>
-        </div>
-        `
-      );
-      bindSheetDrag('driver');
-      return;
-    }
-
-    panel.innerHTML = buildSheetFrame(
-      `Incoming Requests (${openReqs.length})`,
-      openReqs.length ? 'Slide up to review & accept jobs' : 'Listening near Bingham campus…',
-      'Live',
-      `
-      <div class="row-between"><h3>Incoming Requests (${openReqs.length})</h3><span class="badge badge-soft">Live Dispatch</span></div>
-      ${openReqs.map((t) => `
-        <div class="surface-card">
-          <div class="row-between">
-            <span class="badge ${t.vehicleType === 'PARCEL' ? 'badge-invert' : 'badge-purple'}">${S.escapeHtml(t.vehicleType)}</span>
-            <strong>${S.formatNgn(t.driverEarnNgn)} net</strong>
-          </div>
-          <strong style="font-size:0.95rem;">${S.escapeHtml(t.pickupName)} → ${S.escapeHtml(t.dropoffName)}</strong>
-          <p>${S.escapeHtml(t.riderName)} • ${t.distanceKm} km • Fare ${S.formatNgn(t.fareNgn)} (${S.escapeHtml(t.paymentMethod)})</p>
-          ${t.parcelRecipientName ? `<p style="color:var(--accent-bright);">Parcel to: ${S.escapeHtml(t.parcelRecipientName)} • ${S.formatPhone(t.parcelRecipientPhone)}</p>` : ''}
-          <button class="btn btn-primary btn-sm btn-block" data-accept-trip="${t.id}">Accept Request</button>
-        </div>
-      `).join('') || `<div class="empty-state"><strong>Listening for campus requests…</strong><p>New rider &amp; parcel jobs will appear here automatically.</p></div>`}
-      `
-    );
-
-    bindSheetDrag('driver');
-
-    panel.querySelectorAll('[data-accept-trip]').forEach((b) => {
-      b.onclick = () => {
-        const t = state.trips.find((x) => x.id === b.dataset.acceptTrip);
-        if (!t || t.status !== 'SEARCHING') return;
-        t.driverId = user.id;
-        t.driverName = user.name;
-        t.status = 'ACCEPTED';
-        save();
-        toast(`Accepted ${t.vehicleType} request!`);
-        refreshDriverDispatch();
-      };
-    });
-  }
-
-  function renderDriverEarnings() {
-    const user = getUser();
-    const root = document.getElementById('driver-earnings-root');
-    if (!root || !user) return;
-    const myDone = state.trips.filter((t) => t.driverId === user.id && t.status === 'COMPLETED');
-    const gross = myDone.reduce((s, t) => s + Number(t.fareNgn || 0), 0);
-    const net = myDone.reduce((s, t) => s + Number(t.driverEarnNgn || 0), 0);
-    const comm = myDone.reduce((s, t) => s + Number(t.commissionNgn || 0), 0);
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const bars = [200, 450, 320, 600, 820, 510, Math.max(200, net)];
-    const maxB = Math.max(...bars);
-
-    root.innerHTML = `
-      <div class="account-container">
-        <div class="page-header"><div><h2>Earnings Summary</h2><p>${S.escapeHtml(user.vehicleType || 'KEKE')} • Plate ${S.escapeHtml(user.plateNumber || 'PENDING')}</p></div></div>
-        <div class="stat-grid">
-          <div class="stat-box"><small>Net Earnings</small><strong>${S.formatNgn(net)}</strong></div>
-          <div class="stat-box"><small>Gross Fares</small><strong>${S.formatNgn(gross)}</strong></div>
-          <div class="stat-box"><small>Platform Fee</small><strong>${S.formatNgn(comm)}</strong></div>
-          <div class="stat-box"><small>Completed Trips</small><strong>${myDone.length}</strong></div>
-        </div>
-        <div class="surface-card">
-          <h3>Weekly Payout Trend</h3>
-          <div class="chart-bars">
-            ${days.map((d, i) => `<div class="chart-col"><div class="chart-bar" style="height:${Math.round((bars[i] / maxB) * 100)}%"></div><small>${d}</small></div>`).join('')}
-          </div>
-        </div>
-        <div class="surface-card">
-          <h3>Completed Jobs</h3>
-          ${myDone.map((t) => `
-            <div class="row-between" style="border-bottom:1px solid var(--border);padding-bottom:8px;">
-              <div><strong>${S.escapeHtml(t.pickupName)} → ${S.escapeHtml(t.dropoffName)}</strong><br/><small style="color:var(--text-faint);">${S.escapeHtml(t.vehicleType)} • ${S.formatDateTime(t.createdAt)}</small></div>
-              <strong>+${S.formatNgn(t.driverEarnNgn)}</strong>
-            </div>
-          `).join('') || `<p>No completed trips yet.</p>`}
-        </div>
-      </div>
-    `;
+    Driver.renderHome(makeSharedCtx());
   }
 
   /* ==================== AVATAR & BOLT-INSPIRED ACCOUNT ==================== */
@@ -2092,13 +2187,14 @@
       const oldP = document.getElementById('cp-old').value;
       const newP = document.getElementById('cp-new').value;
       const cfmP = document.getElementById('cp-cfm').value;
-      if (user.passwordHash !== S.hashPassword(oldP)) {
+      if (!S.verifyPassword(oldP, user.passwordHash)) {
         err.textContent = 'Current password is incorrect.'; err.classList.remove('hidden'); return;
       }
       if (newP !== cfmP) {
         err.textContent = 'New passwords do not match.'; err.classList.remove('hidden'); return;
       }
       user.passwordHash = S.hashPassword(newP);
+      user.mustChangePassword = false;
       logAudit('PASSWORD_CHANGED', `${user.name} updated their password.`);
       save();
       closeModal();
@@ -2123,7 +2219,7 @@
       e.preventDefault();
       const pwd = document.getElementById('del-pwd').value;
       const err = document.getElementById('del-err');
-      if (user.passwordHash !== S.hashPassword(pwd)) {
+      if (!S.verifyPassword(pwd, user.passwordHash)) {
         err.textContent = 'Password did not match. Account was not deleted.';
         err.classList.remove('hidden');
         return;
@@ -2139,7 +2235,7 @@
   /* ==================== ADMIN INIT ==================== */
   function initAdminView() {
     const user = getUser();
-    if (!user) return showView('welcome');
+    if (!user || !RBAC.isAdmin(user)) return showView('welcome');
     try {
       A.render({
         state,
@@ -2148,7 +2244,8 @@
         toast,
         openModal,
         closeModal,
-        logAudit
+        logAudit,
+        pushNotification
       });
     } catch (err) {
       toast('Admin panel error: ' + (err && err.message ? err.message : 'Unable to render'));
@@ -2163,12 +2260,7 @@
   }
 
   function wireSearch() {
-    document.addEventListener('click', (e) => {
-      if (!e.target.closest('.inline-search-box')) {
-        const inlineBox = document.getElementById('sheet-search-results');
-        if (inlineBox) inlineBox.classList.add('hidden');
-      }
-    });
+    // Search is now built directly into the Route card inputs.
   }
 
   /* ==================== ANDROID BACK BUTTON HANDLER ==================== */
@@ -2179,6 +2271,13 @@
     if (sidebar && sidebar.classList.contains('open')) { sidebar.classList.remove('open'); return true; }
     if (currentView === 'auth') { showView('welcome'); return true; }
     if (currentView === 'rider' && riderTab === 'ride' && riderSheetMode === 'route') {
+      if (activeRouteField) {
+        activeRouteField = null;
+        routeSearchQuery = '';
+        sheetSnaps.rider = selectedVehicle === 'PARCEL' ? 'expanded' : 'half';
+        refreshRiderMapAndSheet();
+        return true;
+      }
       riderSheetMode = 'home';
       focusInlineSearch = false;
       sheetSnaps.rider = 'half';
@@ -2188,17 +2287,17 @@
     if (currentView === 'rider' && riderTab === 'ride' && window.innerWidth < 860 && sheetSnaps.rider !== 'peek') {
       applySheetSnap('rider', 'peek'); return true;
     }
-    if (currentView === 'driver' && driverTab === 'dispatch' && window.innerWidth < 860 && sheetSnaps.driver !== 'peek') {
+    if (currentView === 'driver' && driverTab === 'home' && window.innerWidth < 860 && sheetSnaps.driver !== 'peek') {
       applySheetSnap('driver', 'peek'); return true;
     }
     if (currentView === 'rider' && riderTab === 'account' && accountSubpage !== 'home') {
       accountSubpage = 'home'; renderAccountPanel('rider-account-root', getUser()); return true;
     }
-    if (currentView === 'driver' && driverTab === 'account' && accountSubpage !== 'home') {
-      accountSubpage = 'home'; renderAccountPanel('driver-account-root', getUser()); return true;
+    if (currentView === 'driver' && driverTab === 'profile' && Driver.handleProfileBack && Driver.handleProfileBack(makeSharedCtx())) {
+      return true;
     }
     if (currentView === 'rider' && riderTab !== 'ride') { switchRiderTab('ride'); return true; }
-    if (currentView === 'driver' && driverTab !== 'dispatch') { switchDriverTab('dispatch'); return true; }
+    if (currentView === 'driver' && driverTab !== 'home') { switchDriverTab('home'); return true; }
     return false;
   };
 
@@ -2257,12 +2356,35 @@
       );
     };
 
+    document.getElementById('btn-rider-safety')?.addEventListener('click', () => {
+      const u = getUser();
+      Safety.openSafetyCenter(makeSharedCtx(), { activeTrip: u ? getActiveRiderTrip(u) : null });
+    });
+
     // Driver nav & controls
     document.querySelectorAll('[data-driver-tab]').forEach((b) => { b.onclick = () => switchDriverTab(b.dataset.driverTab); });
     document.getElementById('btn-driver-fit').onclick = () => M.fitCampus('driver');
+    document.getElementById('btn-driver-locate')?.addEventListener('click', () => {
+      const user = getUser();
+      if (!navigator.geolocation || !user) return toast('GPS unavailable on this device');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          user.lat = pos.coords.latitude;
+          user.lng = pos.coords.longitude;
+          M.setUserLocation('driver', user.lat, user.lng);
+          save();
+          toast('GPS location updated');
+        },
+        () => toast('Enable location permission to share GPS')
+      );
+    });
     document.getElementById('btn-driver-online-toggle').onclick = () => {
       const user = getUser();
       if (!user) return;
+      if (!user.isOnline) {
+        if (user.status !== 'ACTIVE' || user.driverFlagged) return toast('Your account is suspended or flagged.');
+        if (!user.driverVerified) return toast('Complete document verification and wait for Admin approval before going online.');
+      }
       user.isOnline = !user.isOnline;
       save();
       toast(user.isOnline ? 'You are now Online!' : 'You are now Offline');
@@ -2282,12 +2404,40 @@
     // Admin events
     document.getElementById('btn-admin-menu').onclick = () => document.getElementById('admin-sidebar').classList.toggle('open');
     document.getElementById('btn-admin-logout').onclick = logout;
-    document.getElementById('btn-admin-logout-top').onclick = logout;
 
     window.addEventListener('resize', () => {
       if (currentView === 'rider' && riderTab === 'ride') applySheetSnap('rider', sheetSnaps.rider);
-      if (currentView === 'driver' && driverTab === 'dispatch') applySheetSnap('driver', sheetSnaps.driver);
+      if (currentView === 'driver' && driverTab === 'home') applySheetSnap('driver', sheetSnaps.driver);
     });
+
+    // Cross-tab live sync
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === STORAGE_KEY) {
+        state = loadState();
+        if (currentView === 'driver' && driverTab === 'home') Driver.renderHome(makeSharedCtx());
+        if (currentView === 'rider' && riderTab === 'ride') refreshRiderMapAndSheet();
+      }
+    });
+
+    // 3-second heartbeat for request countdowns, timeout re-offering & live marker tracking
+    setInterval(() => {
+      const changed = Driver.tickRequests(state, Date.now());
+      if (changed > 0) save();
+      if (currentView === 'driver' && driverTab === 'home' && getUser()) {
+        Driver.updateNotifBadge(state, getUser().id);
+        if (changed > 0) Driver.renderHome(makeSharedCtx());
+      } else if (currentView === 'rider' && riderTab === 'ride' && getUser()) {
+        const u = getUser();
+        const at = getActiveRiderTrip(u);
+        if (at && at.driverId) {
+          M.renderDrivers('rider', state.users.filter((x) => x.role === 'DRIVER'), {
+            busyDriverIds: D.getBusyDriverIds(state.trips),
+            onlyDriverId: at.driverId,
+            privacyRound: false
+          });
+        }
+      }
+    }, 3000);
 
     // Restore session or start on Welcome
     const existing = getUser();
